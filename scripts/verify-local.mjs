@@ -18,6 +18,23 @@ const browser = await chromium.launch({
   args: ['--no-sandbox', '--no-proxy-server'],
 })
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 1000 } })
+
+/**
+ * Chrome 130+ 的 Local Network Access：
+ * 公网页面（https://huixu-0.github.io）访问本机回环地址（127.0.0.1:8000）
+ * 需要用户授权，浏览器会弹「允许此网站访问本地网络？」。
+ * 自动化环境里没人点，所以这里显式授予，否则线上验证必然失败。
+ *
+ * 注意：这跟 CORS/PNA 响应头是两回事 ——
+ * 响应头（Access-Control-Allow-Private-Network）是**必要条件**，
+ * 用户授权是**另一道**。
+ */
+try {
+  await ctx.grantPermissions(['local-network-access'], { origin: BASE })
+} catch {
+  /* 老版本 Chrome 没这个权限概念，忽略 */
+}
+
 const page = await ctx.newPage()
 
 const errors = []

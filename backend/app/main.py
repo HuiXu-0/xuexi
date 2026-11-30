@@ -50,6 +50,19 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    # 放行「公网源 → 本机回环地址」的请求（Private Network Access）。
+    #
+    # 站点部署在 GitHub Pages（https://huixu-0.github.io），后端跑在**本机**
+    # http://127.0.0.1:8000。Chrome 的 PNA 保护规定：公网源不能直接访问
+    # 回环/内网地址，除非服务端在预检响应里回
+    # Access-Control-Allow-Private-Network: true。
+    # 不开这个，浏览器直接拦并报「Permission was denied for this request
+    # to access the `loopback` address space」。
+    #
+    # ⚠️ 风险：开了之后，**任何在 cors_origin_list 白名单里的公网源都能访问
+    # 你本机的 8000 端口**。所以白名单里不要放不可信的域名。
+    # 只需要本地开发（http://localhost:5173）时，把白名单里的公网域名去掉即可。
+    allow_private_network=settings.allow_private_network,
 )
 
 # ── 路由 ──

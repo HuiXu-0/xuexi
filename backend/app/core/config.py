@@ -44,6 +44,8 @@ class Settings(BaseSettings):
 
     # ── 跨域 ──
     cors_origins: str = "http://localhost:5173"
+    # 放行公网源访问本机回环（Chrome Private Network Access）
+    enable_private_network: bool = True
 
     # ── 检索 ──
     enable_vector_search: bool = False
@@ -61,6 +63,18 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def allow_private_network(self) -> bool:
+        """是否放行「公网源 → 本机回环」的请求（Chrome PNA）。
+
+        站点部署在 GitHub Pages（公网 https），后端跑在本机 127.0.0.1，
+        浏览器默认拦这种请求。开启后**白名单里的公网源能访问本机 8000 端口**，
+        所以白名单里不要放不可信域名。
+
+        只做本地开发（localhost:5173，同为回环）时关掉也不影响。
+        """
+        return self.enable_private_network
 
     @property
     def llm_enabled(self) -> bool:
