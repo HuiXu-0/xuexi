@@ -37,13 +37,34 @@ function walk(dir) {
 
 /** 收集源码里对 /assets/xxx 的引用 */
 const referenced = new Map() // 资源路径 → 引用它的文件列表
-for (const file of walk(path.join(root, 'src'))) {
-  if (!/\.(vue|js|css|html)$/.test(file)) continue
+
+/**
+ * 要扫的位置：
+ *  - src/ 下所有 .vue/.js/.css/.html
+ *  - **根目录的 index.html**（favicon 在这里，容易漏）
+ *
+ * 引用形式有两种，都要认：
+ *  - src="/assets/x.png"  （HTML 属性 / JS 字符串）
+ *  - url(/assets/x.png)   （CSS 里）
+ */
+const scanTargets = [
+  ...walk(path.join(root, 'src')).filter((f) => /\.(vue|js|css|html)$/.test(f)),
+  path.join(root, 'index.html'),
+].filter((f) => fs.existsSync(f))
+
+for (const file of scanTargets) {
   const text = fs.readFileSync(file, 'utf8')
-  for (const m of text.matchAll(/["'(](\/assets\/[A-Za-z0-9._-]+)["')]/g)) {
-    const asset = m[1]
-    if (!referenced.has(asset)) referenced.set(asset, [])
-    referenced.get(asset).push(path.relative(root, file))
+  const patterns = [
+    /["'(](\/assets\/[A-Za-z0-9._-]+)["')]/g, // src="..." / '...' / (...)
+    /url\(\s*['"]?(\/assets\/[A-Za-z0-9._-]+)['"]?\s*\)/g, // CSS url()
+  ]
+  for (const re of patterns) {
+    for (const m of text.matchAll(re)) {
+      const asset = m[1]
+      if (!referenced.has(asset)) referenced.set(asset, [])
+      const rel = path.relative(root, file)
+      if (!referenced.get(asset).includes(rel)) referenced.get(asset).push(rel)
+    }
   }
 }
 
