@@ -319,6 +319,10 @@ export function openDetail(key, ev, contentMap) {
   open({ kind: 'detail', title: item.title, subtitle: item.subtitle, body: item.body, fields: item.fields }, ev)
 }
 
+export function openCustomDetail({ title, subtitle = '', body = '', fields = [], note = '' }, ev) {
+  open({ kind: 'detail', title, subtitle, body, fields, note }, ev)
+}
+
 export function openPolicy(kind, ev, policyMap) {
   const data = policyMap[kind]
   if (!data) return

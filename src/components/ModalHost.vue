@@ -87,7 +87,7 @@ function onFormSubmit(event) {
               <span>{{ f[0] }}</span><strong>{{ f[1] }}</strong>
             </div>
           </div>
-          <div class="form-help">演示说明：此预览不连接真实平台数据，也不会实际提交或发布内容。</div>
+          <div class="form-help">{{ modal.note || '演示说明：此预览不连接真实平台数据，也不会实际提交或发布内容。' }}</div>
           <div class="modal-actions">
             <button class="outline-btn" @click="closeModal">关闭详情</button>
           </div>

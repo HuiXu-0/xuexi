@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy import Select, and_, func, or_, select
+from sqlalchemy.dialects.mysql import match as mysql_match
 from sqlalchemy.orm import Session
 
 from app.models.resources import Resource, ResourceTag, Tag
@@ -102,28 +103,33 @@ def _fulltext_search(db: Session, query: str, limit: int) -> list[tuple[str, flo
     `WITH PARSER ngram`（默认 latin parser 对中文无效）。
     建表语句见 schema.sql 里的 `ft_search_text` 索引。
     """
+    ft_query = (query or "").strip()[:200]
     tokens = extract_keywords(query)
-    if not tokens:
+    if not ft_query and not tokens:
         return []
 
     try:
-        # MySQL 的 BOOLEAN MODE 支持 + 前缀匹配
-        boolean_query = " ".join(f"+{t}" for t in tokens[:6])
-        rows = db.execute(
-            select(
-                Resource.id,
-                func.match(Resource.ft_search_text, boolean_query).label("score"),
-            )
-            .limit(limit)
-        ).all()
-        if rows:
-            return [(r[0], float(r[1] or 0)) for r in rows]
+        if ft_query:
+            match_expr = mysql_match(Resource.ft_search_text, against=ft_query)
+            score_expr = match_expr.in_natural_language_mode()
+            rows = db.execute(
+                select(Resource.id, score_expr.label("score"))
+                .where(score_expr > 0)
+                .order_by(score_expr.desc())
+                .limit(limit)
+            ).all()
+            if rows:
+                return [(r[0], float(r[1] or 0)) for r in rows]
     except Exception:
-        pass  # 索引不存在时降级
+        pass  # 索引不存在或非 MySQL 方言时降级
+
+    if not tokens:
+        return []
 
     # 降级：LIKE 扫描
     like_clauses = [Resource.title.like(f"%{t}%") for t in tokens[:4]]
     like_clauses += [Resource.summary.like(f"%{t}%") for t in tokens[:4]]
+    like_clauses += [Resource.ft_search_text.like(f"%{t}%") for t in tokens[:4]]
     rows = db.execute(
         select(Resource.id, Resource.updated_at)
         .where(or_(*like_clauses))
@@ -283,7 +289,12 @@ def hybrid_search(
     if not candidates:
         return []
 
-    # ── 通道 1：全文 / 字面匹配 ──
+    # ── 通道 1：MySQL ngram 全文检索 + 字面匹配 ──
+    ft_scores: dict[str, float] = {}
+    for rid, ft_score in _fulltext_search(db, query, max(limit * 3, 50)):
+        if rid in candidates and ft_score > 0:
+            ft_scores[rid] = ft_score
+
     literal_scores: dict[str, float] = {}
     for cid, cand in candidates.items():
         haystack = f"{cand.title} {cand.summary} {cand.keywords}".lower()
@@ -314,28 +325,39 @@ def hybrid_search(
 
     # ── 融合 ──
     channels = [
+        sorted(ft_scores.items(), key=lambda x: x[1], reverse=True),
         sorted(literal_scores.items(), key=lambda x: x[1], reverse=True),
         sorted(vector_scores.items(), key=lambda x: x[1], reverse=True),
         sorted(expansion_scores.items(), key=lambda x: x[1], reverse=True),
     ]
     fused = rrf_fuse(channels)
 
-    # ── 综合打分 ──
+    # ── 综合打分（有查询信号时仅保留至少命中一个召回通道的条目）──
+    has_query_signal = bool(tokens or expanded or embedding)
+    active_candidates: list[SearchCandidate] = []
     for cid, cand in candidates.items():
-        relevance = literal_scores.get(cid, 0.0)
+        ft_val = ft_scores.get(cid, 0.0)
+        lit_val = literal_scores.get(cid, 0.0)
+        vec_val = vector_scores.get(cid, 0.0)
+        exp_val = expansion_scores.get(cid, 0.0)
+        if has_query_signal and (ft_val + lit_val + vec_val + exp_val) <= 0:
+            continue
         cand.channels = {
-            "literal": relevance,
-            "vector": vector_scores.get(cid, 0.0),
-            "expansion": expansion_scores.get(cid, 0.0),
+            "fulltext": ft_val,
+            "literal": lit_val,
+            "vector": vec_val,
+            "expansion": exp_val,
         }
         cand.score = (
             fused.get(cid, 0.0) * 100
-            + relevance * 0.8
+            + lit_val * 0.8
+            + min(ft_val, 5.0) * 0.4
             + quality_signal(cand) * 0.5
             + recency_score(cand.updated_at) * 0.35
         )
+        active_candidates.append(cand)
 
-    ranked = sorted(candidates.values(), key=lambda c: c.score, reverse=True)
+    ranked = sorted(active_candidates, key=lambda c: c.score, reverse=True)
 
     # ── 返回前二次校验权限（设计书 §4.5 第三步）──
     safe: list[SearchCandidate] = []

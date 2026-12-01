@@ -313,7 +313,9 @@ class LlmReply:
     usage: dict[str, Any]
 
 
-def _request_kwargs(provider: LlmProvider, key: str, model: str) -> tuple[str, dict[str, str], dict[str, Any]]:
+def _request_kwargs(
+    provider: LlmProvider, key: str, model: str, max_tokens: int = 1024
+) -> tuple[str, dict[str, str], dict[str, Any]]:
     endpoint = build_endpoint(provider.base_url, provider.protocol)
     if provider.protocol == PROTOCOL_ANTHROPIC:
         headers = {
@@ -321,13 +323,13 @@ def _request_kwargs(provider: LlmProvider, key: str, model: str) -> tuple[str, d
             "anthropic-version": "2023-06-01",
             "content-type": "application/json",
         }
-        body = {"model": model, "max_tokens": 1024}
+        body = {"model": model, "max_tokens": max_tokens}
     else:
         headers = {
             "Authorization": f"Bearer {key}",
             "content-type": "application/json",
         }
-        body = {"model": model, "max_tokens": 1024}
+        body = {"model": model, "max_tokens": max_tokens}
     return endpoint, headers, body
 
 
@@ -359,7 +361,7 @@ def chat(
     if not model:
         raise LlmConfigError(f"模型服务「{provider.name}」未配置默认模型名")
 
-    endpoint, headers, body = _request_kwargs(provider, key, model)
+    endpoint, headers, body = _request_kwargs(provider, key, model, max_tokens=max_tokens)
 
     if provider.protocol == PROTOCOL_ANTHROPIC:
         body["system"] = system

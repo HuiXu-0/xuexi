@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import AppIcon from '../../components/AppIcon.vue'
 import AgentSlot from '../../components/AgentSlot.vue'
@@ -13,35 +13,117 @@ import {
   riskCategories,
 } from '../../data/dict.js'
 import { AGENT_KEYS } from '../../services/agentContract.js'
+import { apiFetch } from '../../services/api.js'
 import { showToast } from '../../composables/useToast.js'
-
-/**
- * 教师审核任务（设计书 §6.4）。
- *
- * §6.4 原文：若教师被授予内容审核职责，可以在**授权范围内**查看待审核队列。
- * 每项任务应包含：内容类型、风险提示、审核理由、内容作者、可采取的操作和处理记录。
- * 可选操作：通过、退回修改、暂缓并转交、隐藏待核实、拒绝并说明理由。
- *
- * §6.4 末尾的硬约束：教师不能随意处理不属于其权限范围的用户账号、
- * 全站规则或其他部门的官方通知 —— 所以这里只有内容处置，没有账号操作。
- *
- * §8.3.6：审核与处罚分离。Agent 只做初筛与建议，不直接执行处置。
- * §15.4：Agent 不可用时按安全策略进入人工审核，**不能默认放行**。
- */
 
 const router = useRouter()
 
 /** 是否有审核职责 */
 const canReview = computed(() => authStore.role === 'admin' || authStore.canReview)
 
+const source = ref('local') // 'remote' | 'local'
+const loading = ref(false)
+const submitting = ref(false)
+const permissionDeniedMsg = ref('')
+const remoteItems = ref([])
+const remoteScope = ref(null)
+
+const CONTENT_TYPE_LABELS = {
+  platform_note: { label: '学习笔记', icon: 'i-file' },
+  external_resource: { label: '外部资源', icon: 'i-lightbulb' },
+  project_case: { label: '优秀案例', icon: 'i-spark' },
+  competition: { label: '竞赛条目', icon: 'i-trophy' },
+  official_notice: { label: '官方通知', icon: 'i-bellring' },
+  forum_post: { label: '论坛帖子', icon: 'i-message' },
+  learning_group: { label: '学习小组', icon: 'i-users' },
+  note: { label: '学习笔记', icon: 'i-file' },
+}
+
+function mapRemoteItem(item) {
+  const ct = CONTENT_TYPE_LABELS[item.content_type] || {
+    label: item.content_type || '内容',
+    icon: 'i-file',
+  }
+  const pendingStatuses = ['created', 'analyzing', 'pending_human_review']
+  const uiStatus =
+    item.status === 'pending_human_review'
+      ? 'needHuman'
+      : item.status === 'analyzing'
+        ? 'agentReview'
+        : item.status === 'created'
+          ? 'pending'
+          : item.status === 'transferred'
+            ? 'deferred'
+            : 'done'
+
+  const riskKey = (item.risk_categories && item.risk_categories[0]) || 'judgment'
+  const lastHistory = item.history?.[item.history.length - 1]
+  return {
+    id: item.case_id,
+    title: item.title || item.content_id,
+    author: item.submitter_id || '匿名/未知作者',
+    type: ct.label,
+    typeIcon: ct.icon,
+    risk: riskKey,
+    scope: remoteScope.value?.label || item.content_type,
+    assignedAt: (item.created_at || '').slice(0, 16).replace('T', ' '),
+    dueAt: '按队列优先级',
+    reason: item.reasoning || '待审核内容流转入队列',
+    snippet: item.snippet || '（无正文片段）',
+    agentNote: item.agent_decision
+      ? `审核 Agent 建议：${item.agent_decision}（风险等级：${item.risk_level || 'low'}，来源：${item.produced_by || 'agent'}）`
+      : '等待审核分析或人工复核',
+    rawStatus: item.status,
+    isPending: pendingStatuses.includes(item.status),
+    status: uiStatus,
+    stateMeta: reviewTaskStates[uiStatus] || reviewTaskStates.pending,
+    riskMeta: riskCategories[riskKey] || { label: riskKey || '需人工判断' },
+    history: item.history || [],
+    doneAction: lastHistory?.action,
+    doneReason: lastHistory?.detail,
+    doneAt: lastHistory?.time,
+  }
+}
+
+async function loadQueue() {
+  if (!canReview.value) return
+  loading.value = true
+  permissionDeniedMsg.value = ''
+  const endpoint =
+    authStore.role === 'admin' ? '/api/moderation/admin/queue' : '/api/moderation/teacher/queue'
+  try {
+    const data = await apiFetch(endpoint)
+    source.value = 'remote'
+    remoteScope.value = data.scope || null
+    remoteItems.value = (data.items || []).map(mapRemoteItem)
+  } catch (err) {
+    if (err?.status === 403) {
+      source.value = 'remote'
+      remoteItems.value = []
+      permissionDeniedMsg.value = err.message || '服务端校验未通过：当前账号未被授予内容审核职责。'
+    } else {
+      source.value = 'local'
+    }
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(loadQueue)
+watch(canReview, (val) => {
+  if (val) loadQueue()
+})
+
 /* ---------- 任务列表 ---------- */
-const tasks = computed(() =>
-  reviewTasks.map((t) => {
+const tasks = computed(() => {
+  if (source.value === 'remote') return remoteItems.value
+  return reviewTasks.map((t) => {
     const runtime = teacherStore.reviewTaskStates[t.id]
     const status = runtime?.status || t.status
     return {
       ...t,
       status,
+      isPending: ['pending', 'agentReview', 'needHuman'].includes(status),
       stateMeta: reviewTaskStates[status] || reviewTaskStates.pending,
       riskMeta: riskCategories[t.risk] || riskCategories.judgment,
       history: runtime?.history || t.history,
@@ -49,27 +131,16 @@ const tasks = computed(() =>
       doneReason: runtime?.reason,
     }
   })
-)
+})
 
-/** 待处理的任务 */
-const pendingTasks = computed(() =>
-  tasks.value.filter((t) => ['pending', 'agentReview', 'needHuman'].includes(t.status))
-)
-const doneTasks = computed(() => tasks.value.filter((t) => t.status === 'done' || t.status === 'deferred'))
+const pendingTasks = computed(() => tasks.value.filter((t) => t.isPending))
+const doneTasks = computed(() => tasks.value.filter((t) => !t.isPending))
 
 /* ---------- 处置 ---------- */
-/**
- * 处置面板在任务卡内联展开，不用弹窗。
- *
- * 原因：项目的 ModalHost 是全局常驻的，自造同名的 .modal 弹层会与它抢
- * 选择器，状态也对不上。内联展开还有个好处 —— 处置时上下文仍在视野内，
- * 不用在弹窗和列表之间来回看。
- */
 const acting = ref(null)
 const reasonText = ref('')
 
 function openAction(task, action) {
-  /* 再次点击同一个动作 = 收起 */
   if (acting.value?.taskId === task.id && acting.value?.action === action) {
     acting.value = null
     reasonText.value = ''
@@ -84,22 +155,39 @@ function closeAction() {
   reasonText.value = ''
 }
 
-function submitAction(task, action) {
+async function submitAction(task, action) {
   const a = reviewActions[action]
   if (a.needsReason && !reasonText.value.trim()) {
     showToast(a.reasonHint)
     return
   }
-  setReviewTaskState(task.id, action, reasonText.value.trim(), authStore.displayName)
+  const reason = reasonText.value.trim()
+
+  if (source.value === 'remote') {
+    submitting.value = true
+    try {
+      const res = await apiFetch(`/api/moderation/cases/${encodeURIComponent(task.id)}/review`, {
+        method: 'POST',
+        body: { action, reason },
+      })
+      closeAction()
+      showToast(
+        `已${res.action_label || a.label}：${task.title}（案件 ${res.case_status}，内容 ${res.content_status || '未变更'}）。`
+      )
+      await loadQueue()
+    } catch (err) {
+      showToast(err?.message || '审核处置提交失败。')
+    } finally {
+      submitting.value = false
+    }
+    return
+  }
+
+  setReviewTaskState(task.id, action, reason, authStore.displayName)
   closeAction()
-  showToast(`已${a.label}：${task.title}。处理原因、执行主体与时间已记录。`)
+  showToast(`已${a.label}：${task.title}（本地演示记录）。`)
 }
 
-/* ---------- Agent 承载区（§8.3） ---------- */
-/**
- * 这里只挂承载区，不预设 Agent 的实现。
- * 接入点仍是 services/agentRuntime.js 的 runAgent()。
- */
 const agentNote = computed(() => {
   const t = pendingTasks.value[0]
   return t?.agentNote || ''
@@ -115,27 +203,26 @@ const agentNote = computed(() => {
         <p>在授权范围内处理待审核内容。每项任务都会说明风险提示与审核理由。</p>
       </div>
       <div class="page-heading-actions">
+        <span class="page-badge" :class="source === 'remote' ? 'green' : 'amber'">
+          {{ source === 'remote' ? '实时后端队列' : '本地演示队列' }}
+        </span>
         <button class="outline-btn" @click="router.push({ name: 'teacher' })">返回工作台</button>
       </div>
     </div>
 
-    <!--
-      §6.4：审核队列只在被授予审核职责时出现。
-      没有权限时不提供任何可误触的处置入口。
-    -->
-    <div v-if="!canReview" class="page-section">
+    <div v-if="!canReview || permissionDeniedMsg" class="page-section">
       <div class="page-panel">
         <div class="permission-gate">
           <span class="permission-gate-icon"><AppIcon name="i-shield" /></span>
           <div>
-            <strong>当前身份没有被授予内容审核职责</strong>
+            <strong>{{ permissionDeniedMsg || '当前身份没有被授予内容审核职责' }}</strong>
             <p>
               审核任务队列只对被授予审核职责的教师开放。
               普通教师可以处理自己小组内的初步管理事项，但不能查看全站待审核队列。
             </p>
             <p class="permission-gate-how">
-              如需使用，请向平台管理员申请「内容审核职责」授权；
-              授权通过后重新登录即可看到审核队列。
+              如需使用，请由平台管理员在「账号与权限」中为你授予 `reviewer` 能力位；
+              授权通过后刷新或重新登录即可看到审核队列。
             </p>
           </div>
         </div>
@@ -148,7 +235,7 @@ const agentNote = computed(() => {
         <div>
           你只能处理<strong>分配给你且在授权范围内</strong>的审核事项。
           不能处理全站账号、平台规则或其他部门的官方通知 —— 这些不在教师审核职责内。
-          所有处置都会记录原因、执行主体与时间。
+          所有处置都会记录原因、执行主体与时间，并写入后端审计日志。
         </div>
       </div>
 
@@ -193,8 +280,9 @@ const agentNote = computed(() => {
           <div class="page-section-head">
             <div>
               <h2>待审核队列</h2>
-              <p>按风险优先级与截止时间排列。</p>
+              <p>{{ loading ? '正在加载队列…' : '按风险优先级与创建时间排列。' }}</p>
             </div>
+            <button class="mini-btn" type="button" :disabled="loading" @click="loadQueue">刷新队列</button>
           </div>
 
           <div v-for="t in pendingTasks" :key="t.id" class="review-card">
@@ -208,15 +296,15 @@ const agentNote = computed(() => {
             </div>
 
             <div class="admin-item-meta">
+              <span class="admin-item-chip">案件：{{ t.id }}</span>
               <span class="admin-item-chip">{{ t.type }}</span>
               <span class="admin-item-chip high">{{ t.riskMeta.label }}</span>
               <span class="admin-item-chip">{{ t.scope }}</span>
-              <span class="admin-item-chip">分配于 {{ t.assignedAt }}</span>
-              <span class="admin-item-chip red">截止 {{ t.dueAt }}</span>
+              <span class="admin-item-chip">进入于 {{ t.assignedAt }}</span>
             </div>
 
             <div class="review-snippet">
-              <strong>审核理由：</strong>{{ t.reason }}
+              <strong>审核依据：</strong>{{ t.reason }}
               <br /><span style="opacity: .75">内容片段：{{ t.snippet }}</span>
             </div>
 
@@ -237,7 +325,6 @@ const agentNote = computed(() => {
               </button>
             </div>
 
-            <!-- 处置面板：内联展开，不用弹窗（ModalHost 是全局常驻的，自造 .modal 会冲突） -->
             <div v-if="acting?.taskId === t.id" class="review-action-panel">
               <p class="text-soft-12">{{ reviewActions[acting.action].desc }}</p>
               <div v-if="reviewActions[acting.action].needsReason" class="auth-field mt-9">
@@ -253,20 +340,21 @@ const agentNote = computed(() => {
                 </div>
               </div>
               <p class="auth-case-note">
-                处理原因、执行主体与时间会被记录。误判可由作者反馈申诉。
+                处理原因、执行主体与时间会被写入后端审计日志。误判可由作者反馈申诉。
               </p>
               <div class="page-actions mt-9">
                 <button
                   class="solid-btn"
+                  :disabled="submitting"
                   @click="submitAction(t, acting.action)"
                 >
-                  确认{{ reviewActions[acting.action].label }}
+                  {{ submitting ? '正在提交…' : `确认${reviewActions[acting.action].label}` }}
                 </button>
                 <button class="outline-btn" @click="closeAction">取消</button>
               </div>
             </div>
 
-            <div class="review-history">
+            <div v-if="t.history?.length" class="review-history">
               <div class="review-history-row" v-for="(h, i) in t.history" :key="i">
                 <strong>{{ h.time }}</strong>
                 <span>{{ h.actor }} · {{ h.action }}{{ h.detail ? ' — ' + h.detail : '' }}</span>
@@ -274,8 +362,8 @@ const agentNote = computed(() => {
             </div>
           </div>
 
-          <div v-if="!pendingTasks.length" class="page-empty">
-            当前没有待处理的审核事项。新的分配会出现在这里。
+          <div v-if="!pendingTasks.length && !loading" class="page-empty">
+            当前没有待处理的审核事项。新的提交会出现在这里。
           </div>
         </div>
       </div>
@@ -286,17 +374,17 @@ const agentNote = computed(() => {
           <div class="page-section-head">
             <div>
               <h2>处理记录</h2>
-              <p>已完成处置与转交的事项，含原因、执行主体与时间。</p>
+              <p>已完成处置、Agent 建议放行或转交的事项，含原因、执行主体与时间。</p>
             </div>
           </div>
           <div v-for="t in doneTasks" :key="t.id" class="page-list-row">
             <span class="page-list-icon"><AppIcon :name="t.typeIcon" /></span>
             <div class="page-list-content">
               <strong>{{ t.title }}</strong>
-              <p>{{ t.doneReason || '（未填写说明）' }}</p>
+              <p>{{ t.doneReason || t.reason || '（未填写说明）' }}</p>
               <small>
-                {{ t.doneAction ? reviewActions[t.doneAction]?.label : '已处理' }}
-                · {{ t.type }} · 处置于 {{ t.doneAt || t.assignedAt }}
+                {{ t.doneAction ? (reviewActions[t.doneAction]?.label || t.doneAction) : t.rawStatus || '已处理' }}
+                · {{ t.type }} · {{ t.doneAt || t.assignedAt }}
               </small>
             </div>
             <span class="page-badge" :class="t.stateMeta.tone">{{ t.stateMeta.label }}</span>
@@ -304,6 +392,5 @@ const agentNote = computed(() => {
         </div>
       </div>
     </template>
-
   </section>
 </template>

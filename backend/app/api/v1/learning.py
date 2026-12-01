@@ -168,6 +168,29 @@ def create_goal(payload: GoalCreate, ctx: RequiredUser, db: DbSession) -> dict[s
     }
 
 
+@router.get("/skills")
+def list_skills(ctx: CurrentUser, db: DbSession) -> list[dict[str, Any]]:
+    """列出平台知识本体中已定义的能力项（供学习规划页面选择）。"""
+    from sqlalchemy import select
+
+    from app.models.learning import Skill, SkillConceptRelation
+
+    skills = db.execute(select(Skill).order_by(Skill.name)).scalars().all()
+    rels = db.execute(select(SkillConceptRelation)).scalars().all()
+    concepts_by_skill: dict[str, list[str]] = {}
+    for r in rels:
+        concepts_by_skill.setdefault(r.skill_id, []).append(r.concept_id)
+    return [
+        {
+            "skill_id": s.id,
+            "name": s.name,
+            "description": s.description or "",
+            "concept_ids": concepts_by_skill.get(s.id, []),
+        }
+        for s in skills
+    ]
+
+
 @router.get("/goals")
 def list_goals(ctx: RequiredUser, db: DbSession) -> list[dict[str, Any]]:
     from sqlalchemy import select
@@ -203,24 +226,42 @@ def generate_plan(
     """
     from sqlalchemy import select
 
+    from app.models.learning import Skill
+
     goal = db.get(LearningGoal, payload.goal_id)
     if goal is None or goal.user_id != ctx.user_id:
         raise HTTPException(status_code=404, detail="学习目标不存在")
 
-    plan_concepts = concepts_for_skills(db, payload.required_skill_ids)
+    skill_ids = list(payload.required_skill_ids)
+    inferred_skills = False
+    if not skill_ids:
+        all_skills = db.execute(select(Skill)).scalars().all()
+        title_lower = (goal.title or "").lower()
+        matched_skills = [
+            s.id
+            for s in all_skills
+            if s.name and (s.name.lower() in title_lower or any(tok in title_lower for tok in s.name.lower().split() if len(tok) >= 2))
+        ]
+        skill_ids = matched_skills or [s.id for s in all_skills]
+        if skill_ids:
+            inferred_skills = True
+
+    plan_concepts = concepts_for_skills(db, skill_ids)
 
     # 规则版草案：既是兜底，也是模型草案的校验基准
     fallback = svc.build_plan_draft(
         db,
         ctx,
         goal=goal,
-        required_skill_ids=payload.required_skill_ids,
+        required_skill_ids=skill_ids,
         plan_concepts=plan_concepts,
-        plan_skills=payload.required_skill_ids,
+        plan_skills=skill_ids,
         weekly_minutes=payload.weekly_available_minutes or goal.weekly_available_minutes,
     )
 
     warnings: list[str] = []
+    if inferred_skills:
+        warnings.append("未显式指定能力项，已按目标与平台知识本体匹配推荐能力路径。")
     draft = fallback
     generated_by = "rules"
 
@@ -302,16 +343,11 @@ def confirm_plan(
     return {"plan_id": plan.id, "version": plan.version, "status": plan.status}
 
 
-@router.get("/plans/{plan_id}")
-def get_plan(plan_id: str, ctx: RequiredUser, db: DbSession) -> dict[str, Any]:
-    """查看计划详情。"""
+def _serialize_plan(db: Session, plan: LearningPlan) -> dict[str, Any]:
+    """序列化学习计划详情，供列表接口与单条详情接口共用。"""
     from sqlalchemy import select
 
     from app.models.learning import LearningTask, PlanStage
-
-    plan = db.get(LearningPlan, plan_id)
-    if plan is None or plan.user_id != ctx.user_id:
-        raise HTTPException(status_code=404, detail="学习计划不存在")
 
     stages = db.execute(
         select(PlanStage).where(PlanStage.plan_id == plan.id).order_by(PlanStage.sequence)
@@ -343,15 +379,46 @@ def get_plan(plan_id: str, ctx: RequiredUser, db: DbSession) -> dict[str, Any]:
             }
         )
 
+    goal = db.get(LearningGoal, plan.goal_id) if plan.goal_id else None
     return {
         "plan_id": plan.id,
         "goal_id": plan.goal_id,
+        "goal_title": goal.title if goal else "",
         "version": plan.version,
         "status": plan.status,
         "lock_version": plan.lock_version,
         "assumptions": json.loads(plan.assumptions or "[]"),
         "stages": stage_payload,
+        "created_at": plan.created_at.isoformat() if plan.created_at else None,
     }
+
+
+@router.get("/plans")
+def list_plans(
+    ctx: RequiredUser, db: DbSession, status: str | None = None
+) -> dict[str, Any]:
+    """列出当前用户的学习计划。"""
+    from sqlalchemy import select
+
+    query = select(LearningPlan).where(LearningPlan.user_id == ctx.user_id)
+    if status:
+        query = query.where(LearningPlan.status == status)
+    plans = (
+        db.execute(query.order_by(LearningPlan.created_at.desc()).limit(20))
+        .scalars()
+        .all()
+    )
+    items = [_serialize_plan(db, p) for p in plans]
+    return {"total": len(items), "items": items}
+
+
+@router.get("/plans/{plan_id}")
+def get_plan(plan_id: str, ctx: RequiredUser, db: DbSession) -> dict[str, Any]:
+    """查看计划详情。"""
+    plan = db.get(LearningPlan, plan_id)
+    if plan is None or plan.user_id != ctx.user_id:
+        raise HTTPException(status_code=404, detail="学习计划不存在")
+    return _serialize_plan(db, plan)
 
 
 @router.post("/tasks/{task_id}/status")

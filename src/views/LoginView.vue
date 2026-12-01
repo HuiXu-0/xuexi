@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import { userRoles, roleMeta } from '../data/dict.js'
 import { signIn, authStore } from '../stores/auth.js'
+import { resetToken, syncAuthMe } from '../services/api.js'
 import { showToast } from '../composables/useToast.js'
 
 const router = useRouter()
@@ -212,6 +213,8 @@ function onSubmit() {
     contentAdmin: contentAdminGranted.value,
     canReview: reviewGranted.value,
   })
+  resetToken()
+  syncAuthMe({ timeout: 2500 }).catch(() => null)
 
   setNotice(
     isRegister.value ? '注册表单校验完成' : '登录表单校验完成',
@@ -228,7 +231,7 @@ function onHelp() {
   )
 }
 
-function enterPlatform() {
+async function enterPlatform() {
   /*
    * 始终以登录页当前选定的角色建立会话。
    * 之前只在「未登录」时才写角色，导致已登录教师后再来选学生，
@@ -240,6 +243,8 @@ function enterPlatform() {
     contentAdmin: contentAdminGranted.value,
     canReview: reviewGranted.value,
   })
+  resetToken()
+  await syncAuthMe({ timeout: 2500 }).catch(() => null)
 
   /*
    * 按角色进入对应工作台，而不是一律回学生首页。

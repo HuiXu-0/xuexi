@@ -22,7 +22,7 @@
  * token 按角色缓存，后端撤销权限后重新登录即可生效。
  */
 
-import { authStore } from '../stores/auth.js'
+import { authStore, applyBackendIdentity } from '../stores/auth.js'
 
 export const API_BASE =
   (import.meta.env.VITE_API_BASE || 'http://127.0.0.1:8000').replace(/\/$/, '')
@@ -66,7 +66,16 @@ export async function ensureToken() {
   }
   const data = await res.json()
   tokenCache.set(role, data.access_token)
+  applyBackendIdentity(data)
   return data.access_token
+}
+
+/** 同步后端 /api/auth/me 的真实角色与能力位 */
+export async function syncAuthMe({ timeout = 4000 } = {}) {
+  if (!authStore.loggedIn) return null
+  const me = await apiFetch('/api/auth/me', { timeout })
+  applyBackendIdentity(me)
+  return me
 }
 
 /** 清掉 token 缓存（后端改了密钥或撤销权限时用） */

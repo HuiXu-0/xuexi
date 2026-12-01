@@ -27,6 +27,8 @@ class ResourceCreate(BaseModel):
     tags: list[str] = Field(default_factory=list)
     source_type: str = "student"
     source_note: str | None = None
+    url: str | None = None
+    source_platform: str | None = None
 
 
 @router.get("")
@@ -70,7 +72,13 @@ def create_resource(
     """
     import uuid
 
-    from app.models.resources import Resource, ResourceNote, ResourceTag, Tag
+    from app.models.resources import (
+        Resource,
+        ResourceExternal,
+        ResourceNote,
+        ResourceTag,
+        Tag,
+    )
 
     resource = Resource(
         id=f"res_{uuid.uuid4().hex[:12]}",
@@ -94,6 +102,16 @@ def create_resource(
 
     if payload.body:
         db.add(ResourceNote(resource_id=resource.id, body=payload.body))
+
+    if payload.url:
+        db.add(
+            ResourceExternal(
+                resource_id=resource.id,
+                url=payload.url,
+                source_platform=payload.source_platform or payload.source_note or "外部站点",
+                link_status="unknown",
+            )
+        )
 
     for tag_name in payload.tags:
         tag = db.query(Tag).filter(Tag.name == tag_name).first()

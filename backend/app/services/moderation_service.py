@@ -45,7 +45,7 @@ from app.services.moderation_rules import (
 _settings = get_settings()
 
 
-def _active_model_name() -> str | None:
+def _active_model_name(db: Session | None = None) -> str | None:
     """当前生效的模型服务与模型名，写进决策记录做归因。
 
     模型服务是管理员可切换的（llm_providers 表），所以这里动态取，
@@ -54,7 +54,11 @@ def _active_model_name() -> str | None:
     try:
         from app.services.llm_service import get_active_provider
 
-        provider = get_active_provider(SessionLocal())
+        if db is not None:
+            provider = get_active_provider(db)
+        else:
+            with SessionLocal() as tmp_db:
+                provider = get_active_provider(tmp_db)
         if provider is None:
             return None
         return f"{provider.code}:{provider.default_model}"
@@ -201,7 +205,7 @@ def analyze_case(
         ),
         reasoning=semantic.get("reasoning") or (det.hard_fail_detail if det.hard_fail else ""),
         rule_version=";".join(sorted({h.rule_version for h in det.hits if h.rule_version})),
-        model_version=_active_model_name() if semantic_available else None,
+        model_version=_active_model_name(db) if semantic_available else None,
         prompt_version=None,
         confidence=semantic.get("confidence"),
         produced_by="agent" if semantic_available else "rule_engine",

@@ -11,9 +11,13 @@ import {
   heroSuggestions,
   siteNotices,
   noticeStates,
+  typeLabels,
 } from '../data/content.js'
+import { visibilityMeta, stateMeta } from '../data/dict.js'
 import { useSearch, runSearch, clearSearch } from '../composables/useSearch.js'
+import { openCustomDetail } from '../composables/useModal.js'
 import { showToast } from '../composables/useToast.js'
+import { apiFetch } from '../services/api.js'
 import { AGENT_KEYS, agentRuntime } from '../services/agentRuntime.js'
 
 const router = useRouter()
@@ -108,9 +112,41 @@ function clearOnEscape(e) {
   }
 }
 
-function openResult(result) {
-  router.push({ name: result.route })
-  showToast('已打开对应模块；具体内容仍为本地演示数据。')
+async function openResult(result, ev) {
+  if (!result?.resourceId) {
+    router.push({ name: result.route })
+    showToast('已打开对应模块；当前条目为本地演示数据。')
+    return
+  }
+  try {
+    const card = await apiFetch(`/api/resources/${encodeURIComponent(result.resourceId)}`)
+    const fields = [
+      ['内容类型', typeLabels[result.type] || card.resource_type],
+      ['发布状态', stateMeta(card.status).label],
+      ['可见范围', visibilityMeta(card.visibility).label],
+      ['使用许可', card.license_code || '未标注'],
+      ['作者 / 来源', card.source_note || (card.author_id ? `作者 ${card.author_id}` : '平台整理')],
+      ['更新时间', (card.updated_at || '').slice(0, 10) || '近期更新'],
+      ['相关标签', (card.tags || []).join('、') || '无'],
+    ]
+    if (card.url) fields.push(['外部链接', card.url])
+    if (card.organizer) fields.push(['主办方', card.organizer])
+    if (card.date_certainty) fields.push(['日期状态', card.date_certainty])
+
+    openCustomDetail(
+      {
+        title: card.title || result.heading,
+        subtitle: `${typeLabels[result.type] || '学习资源'} · ${visibilityMeta(card.visibility).label}`,
+        body: card.body || card.summary || result.desc || '暂无更多正文描述。',
+        fields,
+        note: `内容来自平台后端真实资源（${card.resource_id}），已通过服务端可见性校验。`,
+      },
+      ev
+    )
+  } catch (err) {
+    showToast(err?.message || '无法读取资源详情，已跳转到对应模块。')
+    router.push({ name: result.route })
+  }
 }
 
 function discoverAll() {
@@ -194,7 +230,7 @@ function discoverAll() {
             <div v-if="search.active" class="search-dropdown" aria-live="polite">
               <div class="search-dropdown-head">
                 <strong>{{ search.title }}</strong>
-                <span>{{ search.count }} 条演示匹配</span>
+                <span>{{ search.count }} {{ search.source === 'remote' ? '条平台匹配' : '条演示匹配' }}</span>
               </div>
 
               <!--
@@ -234,10 +270,10 @@ function discoverAll() {
               <div v-if="search.results.length" class="search-dropdown-list">
                 <button
                   v-for="(r, i) in search.results"
-                  :key="i"
+                  :key="r.resourceId || i"
                   class="search-dropdown-item"
                   type="button"
-                  @click="openResult(r)"
+                  @click="openResult(r, $event)"
                 >
                   <span class="result-type">{{ r.typeLabel }}</span>
                   <span class="search-dropdown-text">
@@ -260,7 +296,7 @@ function discoverAll() {
                 <AppIcon name="i-info" />
                 <div class="search-empty-body">
                   <strong>没有找到匹配的内容</strong>
-                  <p>当前演示内容中没有匹配条目。可以尝试：</p>
+                  <p>{{ search.source === 'remote' ? '当前权限范围内没有匹配条目。可以尝试：' : '当前演示内容中没有匹配条目。可以尝试：' }}</p>
                   <div class="search-empty-actions">
                     <button
                       v-for="s in emptySuggestions"
@@ -290,7 +326,7 @@ function discoverAll() {
           </div>
 
           <div class="demo-note">
-            <AppIcon name="i-info" />示例内容仅用于预览交互；搜索结果为本页演示数据。
+            <AppIcon name="i-info" />{{ search.active && search.source === 'remote' ? '下方精选卡片为预览布局；搜索结果来自平台后端真实数据库。' : '下方卡片为预览布局；搜索优先连接平台后端真实数据（不可用时退回本地索引）。' }}
           </div>
         </div>
 

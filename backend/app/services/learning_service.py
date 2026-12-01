@@ -299,6 +299,15 @@ def build_plan_draft(
     }
 
 
+def _safe_positive_int(value: Any, default: int) -> int:
+    """将模型输出的数值字段安全转为正整数，异常或非正数时回退默认值。"""
+    try:
+        num = int(value)
+        return num if num > 0 else default
+    except (TypeError, ValueError):
+        return default
+
+
 def reconcile_llm_draft(
     db: Session,
     ctx: UserContext,
@@ -339,14 +348,24 @@ def reconcile_llm_draft(
     stage_concept_cursor = 0
 
     for idx, raw in enumerate(draft.get("stages", [])[:8], start=1):
+        if not isinstance(raw, dict):
+            continue
         tasks_out: list[dict[str, Any]] = []
-        raw_tasks = raw.get("tasks") or []
-        if not isinstance(raw_tasks, list) or not raw_tasks:
+        valid_tasks = [
+            t
+            for t in (raw.get("tasks") or [])[:10]
+            if isinstance(t, dict) and t.get("title")
+        ]
+        if not valid_tasks:
             continue
 
-        for tidx, raw_task in enumerate(raw_tasks[:10], start=1):
-            if not isinstance(raw_task, dict) or not raw_task.get("title"):
-                continue
+        # 阶段周投入按任务数切分，避免把阶段周时长直接乘以任务数虚增总时长
+        stage_weekly = _safe_positive_int(
+            raw.get("weekly_minutes"), goal.weekly_available_minutes or 180
+        )
+        default_task_minutes = max(30, stage_weekly // len(valid_tasks))
+
+        for tidx, raw_task in enumerate(valid_tasks, start=1):
             criteria = str(raw_task.get("completion_criteria") or "").strip()
             if not criteria:
                 # 没有完成标准就无法验收 —— 退回规则版的
@@ -360,11 +379,17 @@ def reconcile_llm_draft(
             elif mastered:
                 concept_ids = [mastered[0]]
 
-            # 资源引用过滤：只留真实可见的
-            refs = raw.get("resource_refs")
+            # 资源引用过滤：只留真实可见的（优先读任务级，否则回退阶段级）
+            refs = (
+                raw_task.get("resource_refs")
+                if isinstance(raw_task.get("resource_refs"), list)
+                else raw.get("resource_refs")
+            )
             resource_ids = [r for r in (refs or []) if r in valid_resource_ids][:5]
 
-            minutes = int(raw.get("weekly_minutes") or 0) or 60
+            minutes = _safe_positive_int(
+                raw_task.get("estimated_minutes"), default_task_minutes
+            )
             total_minutes += minutes
 
             tasks_out.append(
@@ -602,13 +627,49 @@ def persist_plan(
     trace_id: str | None = None,
 ) -> LearningPlan:
     """确认并保存计划（用户确认后才落库 —— 设计书 §6.9 的 present_plan_for_confirmation）。"""
+    # 草案阶段使用 stage_01 / task_01_01 等局部 ID，落库时必须映射为全局唯一主键，
+    # 否则保存第二份计划或 adjust_plan 生成新版本时会撞 PRIMARY KEY。
+    stages_spec = draft.get("stages", [])
+    stage_id_map: dict[str, str] = {}
+    task_id_map: dict[str, str] = {}
+    resolved_stage_ids: list[str] = []
+    resolved_task_ids: list[list[str]] = []
+
+    for stage_spec in stages_spec:
+        new_sid = f"stage_{uuid.uuid4().hex[:12]}"
+        raw_sid = stage_spec.get("stage_id")
+        if raw_sid:
+            stage_id_map[str(raw_sid)] = new_sid
+        resolved_stage_ids.append(new_sid)
+
+        t_ids: list[str] = []
+        for task_spec in stage_spec.get("tasks", []):
+            new_tid = f"task_{uuid.uuid4().hex[:12]}"
+            raw_tid = task_spec.get("task_id")
+            if raw_tid:
+                task_id_map[str(raw_tid)] = new_tid
+            t_ids.append(new_tid)
+        resolved_task_ids.append(t_ids)
+
+    assumptions_out = []
+    for a in draft.get("assumptions", []):
+        if isinstance(a, dict):
+            item = dict(a)
+            if isinstance(item.get("affects"), list):
+                item["affects"] = [
+                    stage_id_map.get(str(sid), sid) for sid in item["affects"]
+                ]
+            assumptions_out.append(item)
+        else:
+            assumptions_out.append(a)
+
     plan = LearningPlan(
         id=f"plan_{uuid.uuid4().hex[:12]}",
         user_id=ctx.user_id or "",
         goal_id=goal.id,
         version=draft.get("version", 1),
         status="active",
-        assumptions=json.dumps(draft.get("assumptions", []), ensure_ascii=False),
+        assumptions=json.dumps(assumptions_out, ensure_ascii=False),
         lock_version=1,
         created_at=datetime.now(),
         updated_at=datetime.now(),
@@ -616,11 +677,11 @@ def persist_plan(
     db.add(plan)
     db.flush()
 
-    for stage_spec in draft.get("stages", []):
+    for s_idx, stage_spec in enumerate(stages_spec):
         stage = PlanStage(
-            id=stage_spec["stage_id"],
+            id=resolved_stage_ids[s_idx],
             plan_id=plan.id,
-            sequence=stage_spec.get("sequence", 1),
+            sequence=stage_spec.get("sequence", s_idx + 1),
             title=stage_spec.get("title", ""),
             objective=stage_spec.get("objective"),
             success_criteria=json.dumps(
@@ -630,9 +691,13 @@ def persist_plan(
         db.add(stage)
         db.flush()
 
-        for task_spec in stage_spec.get("tasks", []):
+        for t_idx, task_spec in enumerate(stage_spec.get("tasks", [])):
+            deps = [
+                task_id_map.get(str(dep), dep)
+                for dep in (task_spec.get("depends_on") or [])
+            ]
             task = LearningTask(
-                id=task_spec["task_id"],
+                id=resolved_task_ids[s_idx][t_idx],
                 stage_id=stage.id,
                 title=task_spec.get("title", ""),
                 estimated_minutes=task_spec.get("estimated_minutes"),
@@ -643,7 +708,7 @@ def persist_plan(
                 evidence_required=json.dumps(
                     task_spec.get("evidence_required", []), ensure_ascii=False
                 ),
-                depends_on=json.dumps(task_spec.get("depends_on", []), ensure_ascii=False),
+                depends_on=json.dumps(deps, ensure_ascii=False),
                 created_at=datetime.now(),
             )
             db.add(task)

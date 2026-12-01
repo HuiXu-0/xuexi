@@ -18,12 +18,63 @@ from pydantic import BaseModel, Field
 
 from app.api.deps import CurrentUser, DbSession, RequiredUser
 from app.core.envelope import AgentEnvelope, envelope, safe_fallback
-from app.models.moderation import ModerationCase
+from app.models.moderation import ModerationCase, ModerationReview
 from app.services import agent_llm
 from app.services import moderation_service as svc
 
 router = APIRouter(prefix="/api/moderation", tags=["moderation"])
 AGENT_KEY = "moderation_agent"
+
+
+def _queue_item_payload(db: DbSession, case: ModerationCase) -> dict[str, Any]:
+    """组装审核队列条目展示字段（供教师/管理员列表共用）。"""
+    snapshot = json.loads(case.snapshot or "{}")
+    title = (
+        snapshot.get("title")
+        or snapshot.get("name")
+        or f"{case.content_type} ({case.content_id})"
+    )
+    snippet = (
+        snapshot.get("summary")
+        or snapshot.get("body")
+        or snapshot.get("description")
+        or snapshot.get("content")
+        or ""
+    )
+    last_decision = case.decisions[-1] if case.decisions else None
+    reviews = (
+        db.query(ModerationReview)
+        .filter(ModerationReview.case_id == case.id)
+        .order_by(ModerationReview.created_at.asc())
+        .all()
+    )
+    return {
+        "case_id": case.id,
+        "content_type": case.content_type,
+        "content_id": case.content_id,
+        "content_version": case.content_version,
+        "status": case.status,
+        "submitter_id": case.submitter_id,
+        "created_at": case.created_at.isoformat(),
+        "title": str(title),
+        "snippet": str(snippet)[:200],
+        "agent_decision": last_decision.decision if last_decision else None,
+        "risk_categories": json.loads(last_decision.risk_categories or "[]")
+        if last_decision
+        else [],
+        "risk_level": last_decision.risk_level if last_decision else "low",
+        "reasoning": last_decision.reasoning if last_decision else None,
+        "produced_by": last_decision.produced_by if last_decision else None,
+        "history": [
+            {
+                "time": r.created_at.isoformat()[:16].replace("T", " "),
+                "actor": r.reviewer_id or r.reviewer_type,
+                "action": r.action,
+                "detail": r.reason,
+            }
+            for r in reviews
+        ],
+    }
 
 
 class CheckRequest(BaseModel):
@@ -209,19 +260,7 @@ def admin_queue(
     )
     return {
         "total": total,
-        "items": [
-            {
-                "case_id": c.id,
-                "content_type": c.content_type,
-                "content_id": c.content_id,
-                "content_version": c.content_version,
-                "status": c.status,
-                "submitter_id": c.submitter_id,
-                "created_at": c.created_at.isoformat(),
-                "agent_decision": c.decisions[-1].decision if c.decisions else None,
-            }
-            for c in cases
-        ],
+        "items": [_queue_item_payload(db, c) for c in cases],
     }
 
 
@@ -250,14 +289,5 @@ def teacher_queue(
     return {
         "total": len(filtered),
         "scope": scope,
-        "items": [
-            {
-                "case_id": c.id,
-                "content_type": c.content_type,
-                "content_id": c.content_id,
-                "status": c.status,
-                "created_at": c.created_at.isoformat(),
-            }
-            for c in filtered
-        ],
+        "items": [_queue_item_payload(db, c) for c in filtered],
     }

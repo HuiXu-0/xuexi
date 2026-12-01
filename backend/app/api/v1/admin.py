@@ -65,7 +65,11 @@ def list_accounts(
                 "restriction": u.restriction,
                 "role_codes": [ur.role.code for ur in u.roles],
                 "capabilities": [
-                    {"code": c.code, "scope_grant_id": c.scope_grant_id}
+                    {
+                        "code": c.code,
+                        "scope_grant_id": c.scope_grant_id,
+                        "scope_label": c.scope_grant.label if c.scope_grant else None,
+                    }
                     for c in u.capabilities
                     if c.revoked_at is None
                 ],
@@ -97,11 +101,26 @@ def account_action(
 
     if action == "assign":
         # 授予能力位（角色 + 能力位模型，设计书 §12）
-        from app.models.users import UserCapability
+        from app.models.users import ScopeGrant, UserCapability
         import uuid
 
         if not payload.capability:
             raise HTTPException(status_code=422, detail="授予能力位必须指定 capability")
+
+        scope_grant_id = payload.scope_grant_id
+        if payload.capability == "reviewer" and not scope_grant_id:
+            default_sg_id = "sg_reviewer_default"
+            sg = db.get(ScopeGrant, default_sg_id)
+            if sg is None:
+                sg = ScopeGrant(
+                    id=default_sg_id,
+                    label=payload.scope or "笔记/外部资源/案例/竞赛审核范围",
+                    resource_types="platform_note,external_resource,project_case,competition",
+                )
+                db.add(sg)
+                db.flush()
+            scope_grant_id = sg.id
+
         cap = db.query(UserCapability).filter(
             UserCapability.user_id == user_id,
             UserCapability.code == payload.capability,
@@ -111,13 +130,13 @@ def account_action(
                 id=f"cap_{uuid.uuid4().hex[:12]}",
                 user_id=user_id,
                 code=payload.capability,
-                scope_grant_id=payload.scope_grant_id,
+                scope_grant_id=scope_grant_id,
                 granted_by=ctx.user_id,
             )
             db.add(cap)
         else:
             cap.revoked_at = None
-            cap.scope_grant_id = payload.scope_grant_id or cap.scope_grant_id
+            cap.scope_grant_id = scope_grant_id or cap.scope_grant_id
         result = f"已授予能力位「{payload.capability}」"
 
     elif action == "revoke":
