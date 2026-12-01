@@ -94,6 +94,54 @@ console.log('  后端调用:', apiCalls.length ? apiCalls.join(' | ') : '（无�
 check(searchState.bar.includes('平台真实条目'), '搜索结果显示来自后端', `→ "${searchState.bar}"`)
 check(searchState.itemCount > 0, '有搜索结果', `→ ${searchState.itemCount} 条，首条「${searchState.firstTitle}」`)
 
+/**
+ * ⑥ 结果条数必须等于「库里真正命中的条数」
+ *
+ * 这一条是 M0 的核心断言：B5 缺陷下，查询只含 1 个词的库里会返回 20 条
+ * （MATCH 只放在 SELECT 里、没有 WHERE → 返回的是「前 N 行」而不是「匹配的行」）。
+ * 只断言「有结果」是抓不住它的 —— 必须断言「条数对得上」且「每条都含查询词」。
+ */
+const searchTerms = await page.evaluate(async () => {
+  const items = [...document.querySelectorAll('.search-dropdown-item')]
+  return items.map((el) => ({
+    title: el.querySelector('strong')?.textContent?.trim() || '',
+    desc: el.querySelector('small')?.textContent?.trim() || '',
+  }))
+})
+const QUERY = '线性代数'
+const offTopic = searchTerms.filter(
+  (it) => !it.title.includes(QUERY) && !it.desc.includes(QUERY),
+)
+check(
+  offTopic.length === 0,
+  '每条搜索结果都真的含查询词',
+  offTopic.length ? `→ ${offTopic.length} 条无关：${offTopic.slice(0, 3).map((i) => i.title).join('、')}` : `→ ${searchTerms.length} 条全部相关`,
+)
+
+/* 条数必须与后端实际命中数一致 —— 直接问后端要 */
+const backendCount = await page.evaluate(async (q) => {
+  /* 必须带 token —— 否则请求以访客身份发出，campus 可见的内容会被过滤掉，
+     算出来的「命中数」是 0，比对就失去意义了。 */
+  const login = await fetch('http://127.0.0.1:8000/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ account: 'student@campus.test', password: 'campus2026' }),
+  })
+  const { access_token } = await login.json()
+  const res = await fetch('http://127.0.0.1:8000/api/resources?limit=200', {
+    headers: { Authorization: `Bearer ${access_token}` },
+  })
+  const data = await res.json()
+  return (data.items || []).filter(
+    (r) => (r.title + ' ' + (r.summary || '')).includes(q),
+  ).length
+}, QUERY)
+check(
+  searchTerms.length === backendCount,
+  '搜索结果条数 = 库里实际命中条数',
+  `→ 界面 ${searchTerms.length} 条 / 库里 ${backendCount} 条`,
+)
+
 /* ── 2. 管理员端模型服务页 ─────────────────────────── */
 console.log('\n--- 管理员端 · 模型服务 ---')
 await setRole('admin')

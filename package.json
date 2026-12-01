@@ -16,7 +16,8 @@
     "verify:all": "node scripts/verify-all.mjs",
     "verify:teacher": "node scripts/verify-teacher.mjs",
     "verify:admin": "node scripts/verify-admin.mjs",
-    "shot": "node scripts/shot.mjs"
+    "shot": "node scripts/shot.mjs",
+    "check:contract": "node scripts/check-frontend-contract.mjs"
   },
   "dependencies": {
     "vue": "^3.5.13",
