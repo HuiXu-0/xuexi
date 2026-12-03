@@ -7,11 +7,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.api.deps import CurrentUser, DbSession, RequiredUser
+from app.core.errors import PermissionDenied
 from app.services import resource_service as svc
+from app.services.permission_service import SCOPE_PUBLISHED
 
 router = APIRouter(prefix="/api/resources", tags=["resources"])
 
@@ -38,20 +40,33 @@ def list_resources(
     resource_type: str | None = None,
     status: str | None = None,
     tag: str | None = None,
-    limit: int = 50,
-    offset: int = 0,
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    scope: str = Query(
+        SCOPE_PUBLISHED,
+        pattern="^(published|mine|all)$",
+        description="published=已发布（默认）；mine=我提交的；all=全部（管理员）",
+    ),
 ) -> dict[str, Any]:
-    """列出资源。权限过滤在服务端完成。"""
-    items, total = svc.list_resources(
-        db,
-        ctx,
-        resource_type=resource_type,
-        status=status,
-        tag=tag,
-        limit=limit,
-        offset=offset,
-    )
-    return {"total": total, "items": items, "limit": limit, "offset": offset}
+    """列出资源。权限过滤在服务端完成。
+
+    **默认只返回已发布的内容** —— 未过审的草稿、待复核的、被下架的
+    都不会出现在这里。需要看自己的草稿用 `scope=mine`。
+    """
+    try:
+        items, total = svc.list_resources(
+            db,
+            ctx,
+            resource_type=resource_type,
+            status=status,
+            tag=tag,
+            limit=limit,
+            offset=offset,
+            scope=scope,
+        )
+    except PermissionDenied as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    return {"total": total, "items": items, "limit": limit, "offset": offset, "scope": scope}
 
 
 @router.get("/{resource_id}")
@@ -79,6 +94,11 @@ def create_resource(
         ResourceTag,
         Tag,
     )
+    from app.services.permission_service import assert_can_publish
+
+    # 被限制发布的用户不能创建内容
+    # （此前 users.restriction 只写不读，「限制发布」是一句空话）
+    assert_can_publish(db, ctx)
 
     resource = Resource(
         id=f"res_{uuid.uuid4().hex[:12]}",

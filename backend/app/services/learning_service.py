@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from datetime import datetime
 from typing import Any
@@ -38,6 +39,8 @@ from app.services.knowledge_service import (
     topological_order,
 )
 from app.services.permission_service import UserContext, can_view_resource
+
+logger = logging.getLogger(__name__)
 
 # ── 证据类型与能力状态（设计书 §6.3）───────────────────────
 
@@ -332,13 +335,20 @@ def reconcile_llm_draft(
     )
     valid_resource_ids = {r["resource_id"] for r in matched_resources}
     # 加上用户自己可见的全部资源，作为可选引用池
+    pool_failed = False
     try:
         from app.services.resource_service import list_resources
 
         items, _ = list_resources(db, ctx, limit=200)
         valid_resource_ids |= {i["resource_id"] for i in items}
-    except Exception:
-        pass
+    except Exception as exc:
+        # 早前这里是 `except Exception: pass` ——
+        # 资源池取不到时，模型引用的资源会被**全部过滤掉**，
+        # 产出一份零资源的计划，而接口照样返回 status=success、warnings 为空。
+        # 用户拿到一份没有资源的计划，无从得知出过错。
+        # 现在：记日志 + 置降级标记，由调用方转成显式 warning。
+        logger.warning("资源引用池读取失败，本次草案不附带扩展资源引用：%s", exc)
+        pool_failed = True
 
     to_learn = list(fallback["coverage"]["to_learn_concepts"])
     mastered = list(fallback["coverage"]["mastered_concepts"])
@@ -446,6 +456,10 @@ def reconcile_llm_draft(
         "risks": [str(r)[:200] for r in (draft.get("risks") or [])[:8]],
         "total_minutes": total_minutes,
         "generated_by": "llm",
+        # 资源池读取失败要**如实告诉调用方**，不能静默产出零资源的计划
+        "warnings": (
+            ["资源引用池读取失败，本次草案未附带扩展资源引用。"] if pool_failed else []
+        ),
     }
 
 
@@ -550,6 +564,10 @@ def _concept_name(db: Session, concept_id: str) -> str:
 # ══════════════════════════════════════════════════════════════
 
 
+# 任务状态取值（与 update_task_status 的状态机一致）
+TASK_STATUSES = ("pending", "in_progress", "completed", "blocked", "skipped")
+
+
 def validate_plan(
     db: Session, ctx: UserContext, draft: dict[str, Any], goal: LearningGoal
 ) -> list[str]:
@@ -572,6 +590,28 @@ def validate_plan(
                 problems.append("存在没有标题的任务。")
             if not task.get("completion_criteria"):
                 problems.append(f"任务「{task.get('title')}」缺少完成标准。")
+
+            # 任务状态只能由状态机推进，不能由客户端直接声明 ——
+            # 否则客户端传 status="completed" 就能把未做的任务标记成已完成。
+            task_status = task.get("status")
+            if task_status is not None and task_status not in TASK_STATUSES:
+                problems.append(
+                    f"任务「{task.get('title')}」的状态（{task_status}）不是合法值。"
+                )
+            elif task_status not in (None, "pending"):
+                problems.append(
+                    f"任务「{task.get('title')}」的状态只能由系统推进，"
+                    f"不能直接置为「{task_status}」。"
+                )
+
+            # 估时不得为负
+            minutes = task.get("estimated_minutes")
+            if minutes is not None:
+                try:
+                    if int(minutes) < 0:
+                        problems.append(f"任务「{task.get('title')}」的估时不能为负数。")
+                except (TypeError, ValueError):
+                    problems.append(f"任务「{task.get('title')}」的估时不是数字。")
 
     # 资源 ID 必须真实存在且用户可访问
     resource_ids = {
@@ -625,8 +665,14 @@ def persist_plan(
     goal: LearningGoal,
     draft: dict[str, Any],
     trace_id: str | None = None,
+    lock_version: int = 1,
 ) -> LearningPlan:
-    """确认并保存计划（用户确认后才落库 —— 设计书 §6.9 的 present_plan_for_confirmation）。"""
+    """确认并保存计划（用户确认后才落库 —— 设计书 §6.9 的 present_plan_for_confirmation）。
+
+    `lock_version` 由调用方决定：新建为 1；由旧版本调整出新版本时传旧值 +1。
+    早前这里恒写 1，而 `adjust_plan` 的乐观锁正是拿它做比对 ——
+    于是锁永远对得上，409 永不触发，并发调整静默覆盖。
+    """
     # 草案阶段使用 stage_01 / task_01_01 等局部 ID，落库时必须映射为全局唯一主键，
     # 否则保存第二份计划或 adjust_plan 生成新版本时会撞 PRIMARY KEY。
     stages_spec = draft.get("stages", [])
@@ -670,7 +716,7 @@ def persist_plan(
         version=draft.get("version", 1),
         status="active",
         assumptions=json.dumps(assumptions_out, ensure_ascii=False),
-        lock_version=1,
+        lock_version=lock_version,
         created_at=datetime.now(),
         updated_at=datetime.now(),
     )
@@ -766,14 +812,27 @@ def adjust_plan(
             current_version=plan.lock_version,
         )
 
+    # 已被取代（superseded）或已归档的计划不能再调整 ——
+    # 否则同一目标会出现多个 active 的新版本。
+    if plan.status not in ("active", "draft"):
+        raise ValidationFailed(
+            f"学习计划当前状态（{plan.status}）不允许再调整。"
+        )
+
     goal = db.get(LearningGoal, plan.goal_id) if plan.goal_id else None
     if goal is None:
         raise ValidationFailed("学习计划缺少关联目标。")
 
     new_draft = dict(new_draft)
     new_draft["version"] = plan.version + 1
-    new_version = persist_plan(db, ctx, goal=goal, draft=new_draft)
+    # 锁版本递增 —— 不递增的话乐观锁形同虚设
+    new_version = persist_plan(
+        db, ctx, goal=goal, draft=new_draft, lock_version=plan.lock_version + 1
+    )
 
+    # 旧计划的锁版本同样递增 —— 并发调整时，第二个拿着过期 base_version
+    # 的请求应当拿到 409，而不是靠状态校验兜底。
+    plan.lock_version = plan.lock_version + 1
     plan.status = "superseded"
     db.commit()
     return new_version

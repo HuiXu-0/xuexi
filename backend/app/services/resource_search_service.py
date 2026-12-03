@@ -32,7 +32,11 @@ from sqlalchemy.dialects.mysql import match as mysql_match
 from sqlalchemy.orm import Session
 
 from app.models.resources import Resource, ResourceTag, Tag
-from app.services.permission_service import UserContext, visible_resource_filter
+from app.services.permission_service import (
+    UserContext,
+    published_status_filter,
+    visible_resource_filter,
+)
 
 
 @dataclass
@@ -253,8 +257,10 @@ def hybrid_search(
     vis = visible_resource_filter(ctx)
     if vis is not None:
         base = base.where(vis)
-    # 只检索可用状态的内容
-    base = base.where(Resource.status.in_(["published", "pending", "review"]))
+    # 只检索**已发布**的内容。
+    # 早前这里带上了 pending / review —— 未过审的内容会被搜出来，
+    # 审核流水线等于没有生效。状态与可见范围是两个独立维度，分别过滤。
+    base = base.where(published_status_filter())
     if resource_types:
         base = base.where(Resource.resource_type.in_(resource_types))
     if filters.get("difficulty"):

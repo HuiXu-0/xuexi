@@ -106,9 +106,31 @@ def load_user_context(db: Session, user_id: str | None) -> UserContext:
 # 可见性判定
 # ══════════════════════════════════════════════════════════════
 
+# 对普通读者可见的内容状态（设计书 §2.5 content_states）。
+#
+# 语义取自 src/data/dict.js 的 contentStates：
+#   draft    仅自己可见，尚未提交
+#   published 已公开发布，可被有权用户检索到
+#   archived 保留可查但不参与推荐
+# 其余（pending / review / returned / hidden / removed / deleted）都属于
+# 「还没正式对外」或「已被下线」的状态。
+PUBLIC_CONTENT_STATUSES = ("published",)
+
+# 列表接口的 scope 取值
+SCOPE_PUBLISHED = "published"  # 默认：已发布 + 可见范围过滤
+SCOPE_MINE = "mine"            # 我自己提交的（任何状态）
+SCOPE_ALL = "all"              # 管理员专用：任何状态
+
 
 def can_view_resource(ctx: UserContext, resource: Resource) -> bool:
     """判断用户能否查看该资源。
+
+    **先判内容状态，再判可见范围** —— 顺序不能反。
+
+    早前的实现只看 visibility、从不看 status，结果是：
+    未审核的草稿（draft）照样能被检索到、被别人按 ID 读到正文；
+    被审核拒绝（removed）的内容也仍然可见 ——
+    审核流水线等于没有生效（这是 2026-12-01 实测确认的缺陷）。
 
     对应设计书 §2.5 的 visibility 四态：
     - private   → 仅作者本人（及管理员在处理事项范围内）
@@ -116,6 +138,16 @@ def can_view_resource(ctx: UserContext, resource: Resource) -> bool:
     - public    → 任何人（含访客）
     - members   → 指定小组/成员的成员（基于关系，需额外判断）
     """
+    # ── 状态闸门 ──
+    if resource.status not in PUBLIC_CONTENT_STATUSES:
+        # 未发布 / 已下线：只有作者本人与管理员看得到
+        if not ctx.is_authenticated:
+            return False
+        if ctx.is_admin:
+            return True
+        return resource.author_id == ctx.user_id
+
+    # ── 可见范围 ──
     if resource.visibility == "public":
         return True
 
@@ -140,6 +172,20 @@ def can_view_resource(ctx: UserContext, resource: Resource) -> bool:
     return False
 
 
+def published_status_filter():
+    """生成「只含有已发布内容」的 SQL 条件。
+
+    与 `visible_resource_filter` 分开是有意的：
+    **状态**决定「这条内容对外公开了没有」，
+    **可见范围**决定「公开了的话谁能看到」——
+    两个维度独立，必须分别过滤。
+
+    早前检索只加可见范围、不加状态，于是未审核的草稿（draft）
+    会被搜出来 —— 审核流水线等于没有生效。
+    """
+    return Resource.status.in_(PUBLIC_CONTENT_STATUSES)
+
+
 def visible_resource_filter(ctx: UserContext):
     """生成 SQL 过滤条件，用于检索阶段「尽早过滤」（设计书 §4.5 第三步）。
 
@@ -154,6 +200,11 @@ def visible_resource_filter(ctx: UserContext):
     ⚠️ 早前这里返回的是 **list**，调用方直接 `.where(vis)` 会报
     `ArgumentError: SQL expression for WHERE/HAVING role expected, got [...]`。
     现在统一用 `or_(...)` 包成单个表达式。
+
+    **注意**：这里只管「可见范围」，不管「内容状态」——
+    状态由调用方用 `published_status_filter()` 单独加，
+    因为两个维度是独立的（visibility=campus 的 published 内容对所有人可见；
+    visibility=private 的 published 内容只有作者可见）。
     """
     if not ctx.is_authenticated:
         return Resource.visibility == "public"
@@ -167,6 +218,27 @@ def visible_resource_filter(ctx: UserContext):
         (Resource.author_id == ctx.user_id) & (Resource.visibility.in_(["private", "members"]))
     )
     return or_(*clauses)
+
+
+def assert_can_publish(db: Session, ctx: UserContext) -> None:
+    """被限制发布的用户不能创建/提交内容。
+
+    `users.restriction` 早前只有写入、**没有任何执行点** ——
+    管理员点了「限制发布」返回「已限制」，但该用户照样能发布内容，
+    限制等于一句空话。
+
+    限制范围：restrict_publish（限制发布）。
+    管理员若自我限制同样生效 —— 限制就是限制，解除要显式操作。
+    """
+    if not ctx.is_authenticated or not ctx.user_id:
+        return
+    user = db.get(User, ctx.user_id)
+    if user is None:
+        return
+    if user.restriction:
+        raise PermissionDenied(
+            f"您的账号已被限制发布（{user.restriction}），暂时不能提交内容。"
+        )
 
 
 def require_permission(ctx: UserContext, code: str) -> None:

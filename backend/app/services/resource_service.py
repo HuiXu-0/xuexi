@@ -15,7 +15,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.errors import ResourceNotFound
+from app.core.errors import PermissionDenied, ResourceNotFound
 from app.models.resources import (
     Resource,
     ResourceCompetition,
@@ -24,7 +24,13 @@ from app.models.resources import (
     ResourceOfficialNotice,
     ResourceProjectCase,
 )
-from app.services.permission_service import UserContext, can_view_resource
+from app.services.permission_service import (
+    SCOPE_ALL,
+    SCOPE_MINE,
+    SCOPE_PUBLISHED,
+    UserContext,
+    can_view_resource,
+)
 
 
 def get_resource(db: Session, resource_id: str) -> Resource | None:
@@ -122,19 +128,53 @@ def list_resources(
     tag: str | None = None,
     limit: int = 50,
     offset: int = 0,
+    scope: str = SCOPE_PUBLISHED,
 ) -> tuple[list[dict[str, Any]], int]:
-    """列出资源。权限过滤在查询阶段完成。"""
+    """列出资源。权限过滤在查询阶段完成。
+
+    ## scope 的三种取值（对应界面上的「两栏」）
+
+    - `published`（默认）—— **只有已发布的内容** + 可见范围过滤。
+      未过审的草稿、待复核的、被下架的，一律不出现。
+    - `mine` —— 当前用户自己提交的（任何状态），用于「我的草稿/待审」栏。
+    - `all` —— 管理员专用：任何状态 + 任何可见范围。
+
+    ## 为什么状态与可见范围要分开过滤
+
+    「这条内容对外公开了没有」（status）和「公开了谁能看到」（visibility）
+    是两个独立维度。早前只过滤可见范围、不看状态，
+    于是 draft 状态的未审核内容会被别人搜到 —— 审核流水线等于没生效。
+    """
     from app.models.resources import ResourceTag, Tag
-    from app.services.permission_service import visible_resource_filter
+    from app.services.permission_service import (
+        published_status_filter,
+        visible_resource_filter,
+    )
 
     query = select(Resource)
-    vis = visible_resource_filter(ctx)
-    if vis is not None:
-        query = query.where(vis)
+
+    if scope == SCOPE_MINE:
+        # 「我提交的」：作者本人对自己的内容，任何状态都能看到
+        if not ctx.is_authenticated:
+            raise PermissionDenied("查看我的内容需要登录。")
+        query = query.where(Resource.author_id == ctx.user_id)
+        if status:
+            query = query.where(Resource.status == status)
+    elif scope == SCOPE_ALL:
+        # 管理员视图：不加可见范围与状态限制
+        if not ctx.is_admin:
+            raise PermissionDenied("查看全部内容需要平台管理员权限。")
+        if status:
+            query = query.where(Resource.status == status)
+    else:
+        # 默认：已发布 + 可见范围
+        query = query.where(published_status_filter())
+        vis = visible_resource_filter(ctx)
+        if vis is not None:
+            query = query.where(vis)
+
     if resource_type:
         query = query.where(Resource.resource_type == resource_type)
-    if status:
-        query = query.where(Resource.status == status)
     if tag:
         query = query.join(ResourceTag).join(Tag).where(Tag.name == tag)
 

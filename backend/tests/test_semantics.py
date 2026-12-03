@@ -324,14 +324,15 @@ def test_llm_chat_sends_callers_max_tokens(db, monkeypatch):
 # ═════════════════════════════════════════════════════════════
 # ⑤ 权限矩阵：四种身份 × 关键接口（钉住「读路径不看 status」等）
 # ═════════════════════════════════════════════════════════════
-@pytest.mark.xfail(strict=True, reason="缺陷：读路径只判 visibility 不判 status，未审核草稿外泄")
 def test_draft_resource_is_invisible_to_other_users(client, db, seeded):
     """未审核的草稿，除了作者谁都不该看见 —— 列表和详情都不行。
 
     现状缺陷：读路径只判 visibility、从不判 status →
     学生 B 能在列表里看到学生 A 的草稿，也能按 ID 读到正文。
     """
-    rid = _make_resource(db, "未审核草稿", "这条还没过审", status="draft")
+    rid = _make_resource(
+        db, "未审核草稿", "这条还没过审", status="draft", author="u_teacher"
+    )
     h = _login(client, seeded, "student")
 
     r = client.get("/api/resources", headers=h)
@@ -345,15 +346,15 @@ def test_draft_resource_is_invisible_to_other_users(client, db, seeded):
     )
 
 
-@pytest.mark.xfail(strict=True, reason="缺陷：读路径不判 status，被拒绝的内容仍可读")
 def test_removed_resource_is_not_readable(client, db, seeded):
     """被审核拒绝（status=removed）的内容不该还能被读到。"""
-    rid = _make_resource(db, "已拒绝内容", "垃圾广告", status="removed")
+    rid = _make_resource(
+        db, "已拒绝内容", "垃圾广告", status="removed", author="u_teacher"
+    )
     r = client.get(f"/api/resources/{rid}", headers=_login(client, seeded, "student"))
     assert r.status_code == 404, f"已拒绝的内容仍可读：HTTP {r.status_code}"
 
 
-@pytest.mark.xfail(strict=True, reason="缺陷：访客可提交审核，会触发真实模型调用并写库")
 def test_guest_cannot_submit_moderation_check(client, db, seeded):
     """未登录不该能提交审核。"""
     r = client.post(
@@ -364,13 +365,15 @@ def test_guest_cannot_submit_moderation_check(client, db, seeded):
     assert r.status_code in (401, 403), f"访客提交审核被接受：HTTP {r.status_code}"
 
 
-@pytest.mark.xfail(strict=True, reason="缺陷：submitter_id 由客户端指定，服务端不比对登录者")
 def test_submitter_id_cannot_be_spoofed(client, db, seeded):
     """学生提交的案件，归属必须是学生自己，不能冒名。"""
+    # 用**真实存在且属于该学生**的资源 ——
+    # 早前这里写 content_id="x"，新的归属校验会正确返回 404，测不到冒名逻辑。
+    rid = _make_resource(db, "冒名测试", "内容", status="draft", author="u_student")
     r = client.post(
         "/api/moderation/check",
         headers=_login(client, seeded, "student"),
-        json={"content_type": "platform_note", "content_id": "x",
+        json={"content_type": "platform_note", "content_id": rid,
               "submitter_id": "u_teacher", "snapshot": {"title": "冒名"}},
     )
     assert r.status_code in (200, 201)
@@ -382,7 +385,6 @@ def test_submitter_id_cannot_be_spoofed(client, db, seeded):
     )
 
 
-@pytest.mark.xfail(strict=True, reason="缺陷：user.restriction 只写不读，受限用户照样能发布")
 def test_restricted_user_cannot_create_resources(client, db, seeded):
     """被限制发布的用户不该还能创建内容。"""
     admin_h = _login(client, seeded, "admin")
@@ -401,7 +403,6 @@ def test_restricted_user_cannot_create_resources(client, db, seeded):
     )
 
 
-@pytest.mark.xfail(strict=True, reason="缺陷：空 resource_types 的作用域被当成全站审核权")
 def test_reviewer_with_empty_scope_cannot_act_out_of_scope(client, db, seeded):
     """作用域为空的审核人，不该能处置范围外的案件。"""
     sg_id = f"sg_probe_{uuid.uuid4().hex[:6]}"
@@ -440,7 +441,6 @@ def test_reviewer_with_empty_scope_cannot_act_out_of_scope(client, db, seeded):
 # ═════════════════════════════════════════════════════════════
 # ⑥ 审核结论与状态流转
 # ═════════════════════════════════════════════════════════════
-@pytest.mark.xfail(strict=True, reason="缺陷：REJECT 被包成 status=success，与 safe_fallback 混同")
 def test_reject_is_reported_as_failed_not_success(client, db, seeded, monkeypatch):
     """内容被拒 → envelope status 必须是 failed，不能是 success。
 
@@ -462,10 +462,13 @@ def test_reject_is_reported_as_failed_not_success(client, db, seeded, monkeypatc
         },
     )
 
+    # 用**真实存在且属于该学生**的资源 ——
+    # 早前这里写 content_id="x"，新的归属校验会正确返回 404，测不到冒名逻辑。
+    rid = _make_resource(db, "垃圾广告内容", "加微信", status="draft", author="u_student")
     r = client.post(
         "/api/moderation/check",
         headers=_login(client, seeded, "student"),
-        json={"content_type": "platform_note", "content_id": "x",
+        json={"content_type": "platform_note", "content_id": rid,
               "snapshot": {"title": "垃圾广告内容", "body": "加微信"}},
     )
     assert r.json()["data"]["decision"] == "REJECT"
@@ -474,7 +477,6 @@ def test_reject_is_reported_as_failed_not_success(client, db, seeded, monkeypatc
     )
 
 
-@pytest.mark.xfail(strict=True, reason="缺陷：REJECT 分支不更新 case.status，案件永远停在 analyzing")
 def test_reject_advances_case_status(client, db, seeded, monkeypatch):
     """被拒的案件状态必须离开 analyzing，否则教师队列里永远显示待处理。"""
     from app.api.v1 import moderation as mod_api
@@ -492,10 +494,13 @@ def test_reject_advances_case_status(client, db, seeded, monkeypatch):
         },
     )
 
+    # 用**真实存在且属于该学生**的资源 ——
+    # 早前这里写 content_id="x"，新的归属校验会正确返回 404，测不到冒名逻辑。
+    rid = _make_resource(db, "垃圾广告", "加微信", status="draft", author="u_student")
     r = client.post(
         "/api/moderation/check",
         headers=_login(client, seeded, "student"),
-        json={"content_type": "platform_note", "content_id": "x",
+        json={"content_type": "platform_note", "content_id": rid,
               "snapshot": {"title": "垃圾广告", "body": "加微信"}},
     )
     case_id = r.json()["data"]["case_id"]
@@ -508,7 +513,6 @@ def test_reject_advances_case_status(client, db, seeded, monkeypatch):
     )
 
 
-@pytest.mark.xfail(strict=True, reason="缺陷：lock_version 从不递增，并发调整静默覆盖")
 def test_lock_version_increments_on_adjust(client, db, seeded):
     """调整计划后 lock_version 必须递增，否则乐观锁形同虚设。"""
     _seed_knowledge(db)
@@ -547,7 +551,6 @@ def test_lock_version_increments_on_adjust(client, db, seeded):
     )
 
 
-@pytest.mark.xfail(strict=True, reason="缺陷：confirm 接受任意任务状态与负数时长")
 def test_confirm_rejects_invalid_task_status_and_negative_minutes(client, db, seeded):
     """任务状态只能由状态机推进；估时不得为负。"""
     _seed_knowledge(db)

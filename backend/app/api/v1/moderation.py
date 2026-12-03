@@ -18,7 +18,9 @@ from pydantic import BaseModel, Field
 
 from app.api.deps import CurrentUser, DbSession, RequiredUser
 from app.core.envelope import AgentEnvelope, envelope, safe_fallback
+from app.core.errors import PermissionDenied
 from app.models.moderation import ModerationCase, ModerationReview
+from app.models.resources import Resource
 from app.services import agent_llm
 from app.services import moderation_service as svc
 
@@ -81,13 +83,17 @@ class CheckRequest(BaseModel):
     """提交审核检查。
 
     content_type / content_id / content_version / snapshot 描述被审内容。
+
+    **没有 submitter_id 字段** —— 提交人一律取当前登录用户。
+    早前这个字段是客户端可写的，且优先于登录用户，
+    于是学生可以伪造 submitter_id 把案件归属到别人名下
+    （2026-12-01 实测确认）。
     """
 
     content_type: str
     content_id: str
     content_version: int = 1
     snapshot: dict[str, Any] = Field(default_factory=dict)
-    submitter_id: str | None = None
 
 
 class ReviewRequest(BaseModel):
@@ -106,19 +112,46 @@ class AppealRequest(BaseModel):
 
 
 @router.post("/check", response_model=AgentEnvelope)
-def check(payload: CheckRequest, ctx: CurrentUser, db: DbSession) -> AgentEnvelope:
+def check(payload: CheckRequest, ctx: RequiredUser, db: DbSession) -> AgentEnvelope:
     """创建审核案件并执行分析。
 
     返回的是 **Agent 建议**，不是最终处置结果。
     内容状态要等人工复核后才变（设计书 §5.7）。
+
+    ## 三道收口
+
+    1. **必须登录**（`RequiredUser`）—— 早前用的是 `CurrentUser`，
+       访客就能提交审核、触发真实模型调用并往库里灌案件。
+    2. **提交人 = 当前登录用户** —— 不接受客户端指定的 submitter_id。
+    3. **content_id 必须归属当前用户** —— 否则学生可以拿别人的私有资源 ID
+       配一段伪造快照送审，教师一点「通过」，
+       服务端就会把**受害者从未提交过的内容**置为 published。
     """
+    # 被限制发布的用户不能提交审核
+    from app.services.permission_service import assert_can_publish
+
+    assert_can_publish(db, ctx)
+
+    # ── content_id 归属校验 ──
+    # 只有管理员可以审任意内容（管理员本来就有全站处置权）。
+    if not ctx.is_admin:
+        resource = db.get(Resource, payload.content_id)
+        if resource is None:
+            raise HTTPException(status_code=404, detail="被审内容不存在")
+        if resource.author_id != ctx.user_id:
+            raise HTTPException(
+                status_code=403,
+                detail="只能提交自己创建的内容进行审核。",
+            )
+
     case = svc.create_case(
         db,
         content_type=payload.content_type,
         content_id=payload.content_id,
         content_version=payload.content_version,
         snapshot=payload.snapshot,
-        submitter_id=payload.submitter_id or ctx.user_id,
+        # 提交人一律取服务端解析出的登录用户，不接受客户端指定
+        submitter_id=ctx.user_id,
     )
 
     # 语义分析器接入真实模型（设计书 §5.6）。
@@ -144,7 +177,17 @@ def check(payload: CheckRequest, ctx: CurrentUser, db: DbSession) -> AgentEnvelo
 
     return envelope(
         agent=AGENT_KEY,
-        status="pending_review" if decision.decision == "REVIEW" else "success",
+        # 设计书 §8.2 / §8.2.1：
+        #   ALLOW  → success        （正常通过）
+        #   REVIEW → pending_review （需人工复核）
+        #   REJECT → failed         （**内容被拒**）
+        # 早前只有 REVIEW 与 success 两种，被拒的内容被报成「成功」——
+        # 前端因此区分不出「通过」「被拒」「服务挂了」三件事。
+        status={
+            "ALLOW": "success",
+            "REVIEW": "pending_review",
+            "REJECT": "failed",
+        }.get(decision.decision, "success"),
         data={
             "case_id": case.id,
             "decision": decision.decision,
@@ -169,8 +212,17 @@ def get_case(case_id: str, ctx: RequiredUser, db: DbSession) -> dict[str, Any]:
     case = db.get(ModerationCase, case_id)
     if case is None:
         raise HTTPException(status_code=404, detail="审核案件不存在")
-    if not (ctx.is_admin or ctx.is_teacher or case.submitter_id == ctx.user_id):
+    if not (ctx.is_admin or case.submitter_id == ctx.user_id):
         raise HTTPException(status_code=403, detail="无权查看该案件")
+
+    # 教师读案件详情也要过授权范围 ——
+    # 写路径（review）校验了范围，读路径早前只看「是不是教师」，
+    # 于是范围外的案件（甚至越权案件）能被直接按 ID 读到完整快照。
+    if ctx.is_teacher and not ctx.is_admin:
+        try:
+            svc.assert_reviewer_scope(db, case, ctx.user_id or "")
+        except PermissionDenied as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
 
     return {
         "case_id": case.id,
@@ -281,13 +333,15 @@ def teacher_queue(
         raise HTTPException(status_code=403, detail="未被授予内容审核职责")
 
     allowed_types = scope.get("resource_types") or []
+    # 范围过滤必须在 **SQL 里、分页之前**完成。
+    # 早前是「先按全站分页、再在 Python 里按范围筛」，
+    # 于是范围外的案件把分页名额吃掉 —— 教师只能看到当页里恰好在范围内的部分，
+    # 更早的案件永远翻不到，total 的语义也跟着错了。
     cases, total = svc.list_cases(
-        db, status=status, limit=limit, offset=offset
+        db, status=status, content_types=allowed_types, limit=limit, offset=offset
     )
-    # 服务端按范围过滤 —— 不能把全站案件取出来再在前端过滤
-    filtered = [c for c in cases if c.content_type in allowed_types]
     return {
-        "total": len(filtered),
+        "total": total,
         "scope": scope,
-        "items": [_queue_item_payload(db, c) for c in filtered],
+        "items": [_queue_item_payload(db, c) for c in cases],
     }

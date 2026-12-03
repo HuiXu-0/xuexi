@@ -81,6 +81,24 @@ ADMIN_CONTENT_ACTIONS = {
     "restore": ("恢复内容", "published"),
 }
 
+# 案件状态 → 允许对它执行的动作（设计书 §10.6.2 并发控制）
+#
+# 早前的 `apply_review_action` 只读不写 `case.status` 作为前置条件，
+# 于是已被 dismiss 关闭的案件能被再次 approve、已被 reject 的内容能被
+# 重新置为 published。这里给出明确的迁移表。
+CASE_STATUS_TRANSITIONS: dict[str, set[str]] = {
+    "created": set(TEACHER_ACTIONS),
+    "analyzing": set(TEACHER_ACTIONS),
+    "pending_human_review": set(TEACHER_ACTIONS),
+    "returned_to_author": {"approve", "defer", "hide", "reject"},
+    "approved": {"dismiss", "restore", "hide"},
+    "rejected": {"restore", "dismiss"},
+    "closed": set(),
+    "transferred": set(TEACHER_ACTIONS),
+    "appealed": set(TEACHER_ACTIONS),
+    "failed_safe": set(TEACHER_ACTIONS),
+}
+
 
 def content_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]
@@ -175,6 +193,12 @@ def analyze_case(
 
     if decision_name == "ALLOW":
         case.status = "approved"
+    elif decision_name == "REJECT":
+        # 被拒的案件必须离开 analyzing ——
+        # 否则它会一直挂在教师的待处理队列里，永远不会被流转出去。
+        case.status = "rejected"
+    elif decision_name == "REVIEW":
+        case.status = "pending_human_review"
 
     # ── 第四步：落决策记录 ──
     decision = ModerationDecision(
@@ -260,6 +284,17 @@ def apply_review_action(
     if action in ("return", "reject") and not reason.strip():
         raise ValueError(f"{label}必须填写理由")
 
+    # 案件状态前置校验（设计书 §10.6.2）
+    # 早前没有这道闸：已 dismiss 关闭的案件能被再次 approve，
+    # 已被 reject 的内容能被重新置为 published。
+    permitted = CASE_STATUS_TRANSITIONS.get(case.status)
+    if permitted is None:
+        raise ValueError(f"案件处于未知状态（{case.status}），无法处置。")
+    if action not in permitted:
+        raise ValueError(
+            f"案件当前状态（{case.status}）不允许执行「{label}」操作。"
+        )
+
     # 教师审核必须校验授权范围（设计书 §5.12）
     if actor_type == "teacher":
         _assert_reviewer_scope(db, case, actor_id)
@@ -322,6 +357,16 @@ def apply_review_action(
     }
 
 
+def assert_reviewer_scope(db: Session, case: ModerationCase, reviewer_id: str) -> None:
+    """公开入口：校验审核者对该案件的授权范围。
+
+    读路径（查看案件详情）与写路径（执行处置）都要用它 ——
+    早前只有写路径校验，读路径只看「是不是教师」，
+    于是范围外的案件能被直接按 ID 读到完整快照。
+    """
+    _assert_reviewer_scope(db, case, reviewer_id)
+
+
 def _assert_reviewer_scope(db: Session, case: ModerationCase, reviewer_id: str) -> None:
     """校验教师审核者在授权范围内（设计书 §5.12）。
 
@@ -345,8 +390,18 @@ def _assert_reviewer_scope(db: Session, case: ModerationCase, reviewer_id: str) 
     if scope is None:
         raise PermissionDenied("审核授权缺少范围限定，等同于全站审核。")
 
+    # **范围为空 = 没有任何审核权**，不是「全站审核权」。
+    #
+    # 早前的写法是 `if allowed_types and ...` —— 范围为空时短路跳过检查，
+    # 于是拿到空作用域的审核人可以处置**任何**内容类型。
+    # 而同一份代码库里另两处对「空范围」给出相反语义：
+    #   permission_service.require_resource_type_in_scope() → 空 → 拒绝
+    #   api/v1/moderation.teacher_queue 的过滤           → 空 → 看不到任何案件
+    # 三种语义里实际生效的是最宽松的那个 —— 现在统一成「拒绝」。
     allowed_types = [t for t in (scope.resource_types or "").split(",") if t]
-    if allowed_types and case.content_type not in allowed_types:
+    if not allowed_types:
+        raise PermissionDenied("审核授权未指定可审核的内容类型，不能执行审核处置。")
+    if case.content_type not in allowed_types:
         raise PermissionDenied("该案件不在您的审核授权范围内。")
 
 
@@ -368,6 +423,7 @@ def list_cases(
     *,
     status: str | None = None,
     content_type: str | None = None,
+    content_types: list[str] | None = None,
     assigned_reviewer_id: str | None = None,
     limit: int = 50,
     offset: int = 0,
@@ -375,12 +431,19 @@ def list_cases(
     """列出审核案件。
 
     **过滤必须在服务端按授权范围完成**（设计书 §5.12）。
+
+    `content_types` 是**多值**过滤（授权范围），`content_type` 是单值。
+    两者都要在 SQL 里生效 —— 早前教师队列是「先分页、再在 Python 里按范围过滤」，
+    于是范围外的案件把分页名额吃掉，教师只能看到当页里恰好在范围内的部分，
+    更早的案件永远翻不到（§12 的 total 语义也一并错了）。
     """
     query = select(ModerationCase)
     if status:
         query = query.where(ModerationCase.status == status)
     if content_type:
         query = query.where(ModerationCase.content_type == content_type)
+    if content_types is not None:
+        query = query.where(ModerationCase.content_type.in_(content_types))
     if assigned_reviewer_id:
         query = query.where(ModerationCase.assigned_reviewer_id == assigned_reviewer_id)
 

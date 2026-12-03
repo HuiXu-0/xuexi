@@ -130,12 +130,26 @@ export async function apiFetch(path, options = {}) {
   }
 
   if (!res.ok) {
+    // 后端有两种错误形状：
+    //   AppError       → { error: { message, code, retryable, trace_id } }
+    //   HTTPException  → { detail: "中文说明" } 或 { detail: { validation_errors: [...] } }
+    // 早前只读 data.error，detail 全丢 —— 用户只看到「请求失败（422）」，
+    // 连「计划阶段为空」这种确定性校验结果都看不到。
     const err = data?.error || {}
-    throw new ApiError(err.message || `请求失败（${res.status}）`, {
+    const detail = data?.detail
+    const detailText =
+      typeof detail === "string"
+        ? detail
+        : Array.isArray(detail?.validation_errors)
+          ? detail.validation_errors.join("；")
+          : detail && typeof detail === "object"
+            ? Object.values(detail).flat().join("；")
+            : ""
+    throw new ApiError(err.message || detailText || `请求失败（${res.status}）`, {
       status: res.status,
-      code: err.code || '',
+      code: err.code || "",
       retryable: !!err.retryable,
-      traceId: err.trace_id || '',
+      traceId: err.trace_id || "",
     })
   }
   return data
