@@ -43,7 +43,18 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 720
 
     # ── 跨域 ──
-    cors_origins: str = "http://localhost:5173"
+    # 早前只有 `http://localhost:5173` 一个来源，于是：
+    #   - 用 `127.0.0.1:5173` 打开开发站点 → 浏览器直接拦掉（两者是不同的 origin）
+    #   - **部署站点 `https://huixu-0.github.io` → 也被拦掉**
+    # 后者意味着线上站点根本调不通本机后端 —— 登录、注册、搜索全部失效。
+    # 部署环境不同就改 .env 的 CORS_ORIGINS。
+    cors_origins: str = (
+        "http://localhost:5173,"
+        "http://127.0.0.1:5173,"
+        "http://localhost:4173,"
+        "http://127.0.0.1:4173,"
+        "https://huixu-0.github.io"
+    )
     # 放行公网源访问本机回环（Chrome Private Network Access）
     enable_private_network: bool = True
 

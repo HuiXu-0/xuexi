@@ -1,19 +1,27 @@
 import { reactive, computed } from 'vue'
-import { roleMeta, navByRole } from '../data/dict.js'
+import { navByRole } from '../data/dict.js'
 
 /**
- * 登录态与当前角色。
+ * 登录态与当前身份。
  *
- * 角色在**登录界面**选择，登录后即固定 —— 它决定可见导航、可访问页面
- * 和各页面的操作权限。之前把角色切换放在平台页顶栏，任何人都能直接跳到
- * 教师端/管理员端，这不符合设计书 §4 的三端分权结构。
+ * ## 身份从哪来
+ *
+ * **一律由后端返回**（设计书 §9.1：前端传入的角色不可信）。
+ * 登录/注册接口返回 `role_codes` 与 `capabilities`，前端只负责展示，
+ * 不再接受「前端声明的角色」——那等于任何人都能一键当管理员。
+ *
+ * 早前这里 `signIn({ role, displayName, contentAdmin, canReview })`
+ * 完全采信前端传进来的角色与能力位；页面只要调一下 signIn 就能拿到管理员身份。
+ * 2026-12-03 起改为 `signIn(identity)`，identity 必须是后端返回的那份。
  */
 export const authStore = reactive({
   /** 是否已登录 */
   loggedIn: false,
-  /** 后端 user_id（同步后有值） */
+  /** 后端签发的 JWT —— 真实账号体系下不再有「按角色取演示账号」的假映射 */
+  token: '',
+  /** 后端 user_id */
   userId: '',
-  /** 当前角色：student | teacher | admin */
+  /** 当前角色：student | teacher | admin —— 由 roleCodes 推导，不是前端选的 */
   role: 'student',
   /** 后端返回的真实角色代码列表 */
   roleCodes: [],
@@ -21,24 +29,31 @@ export const authStore = reactive({
   capabilities: [],
   /** 是否已完成与后端 /api/auth/me 的能力同步 */
   backendSynced: false,
-  /** 演示账号显示名 */
-  displayName: '学生演示账号',
+  /** 账号显示名 */
+  displayName: '',
   /** 是否为内容管理员（教师端「首页内容管理」仅对获授权角色开放，见 §4.2） */
   contentAdmin: false,
   /**
    * 是否被授予内容审核职责（§6.4）。
    * 设计书权限矩阵里「教师」这一档内部还要再分：
    * 有没有审核职责、有没有校级内容管理权 —— 两项权限互不包含。
-   * 审核任务队列只在有该职责时出现（§6.1.2「仅在有审核权限时显示」）。
    */
   canReview: false,
 })
+
+/** 由后端返回的角色码推导界面角色 */
+export function roleFromCodes(roleCodes = []) {
+  if (roleCodes.includes('admin')) return 'admin'
+  if (roleCodes.includes('teacher')) return 'teacher'
+  return 'student'
+}
 
 function persistAuth() {
   try {
     localStorage.setItem(
       'campus-auth',
       JSON.stringify({
+        token: authStore.token,
         userId: authStore.userId,
         role: authStore.role,
         roleCodes: authStore.roleCodes,
@@ -52,17 +67,19 @@ function persistAuth() {
   } catch (_) {}
 }
 
-/** 用后端 /api/auth/login 或 /api/auth/me 返回的真实身份覆盖能力状态 */
+/** 用后端 /api/auth/login、/api/auth/register 或 /api/auth/me 返回的真实身份覆盖能力状态 */
 export function applyBackendIdentity(me) {
   if (!me) return authStore
   const roleCodes = Array.isArray(me.role_codes) ? me.role_codes : []
   const capabilities = Array.isArray(me.capabilities) ? me.capabilities : []
   const isAdmin = roleCodes.includes('admin')
 
+  if (me.access_token) authStore.token = me.access_token
   authStore.userId = me.user_id || authStore.userId || ''
   if (me.display_name) authStore.displayName = me.display_name
   authStore.roleCodes = roleCodes
   authStore.capabilities = capabilities
+  authStore.role = roleFromCodes(roleCodes)
   authStore.backendSynced = true
   authStore.contentAdmin = isAdmin || capabilities.includes('content_admin')
   authStore.canReview = isAdmin || capabilities.includes('reviewer')
@@ -70,20 +87,29 @@ export function applyBackendIdentity(me) {
   return authStore
 }
 
-/** 登录 */
-export function signIn({ role, displayName, contentAdmin, canReview }) {
+/**
+ * 登录 / 注册成功后写入身份。
+ *
+ * @param {object} identity **后端返回的身份**：
+ *   { access_token, user_id, display_name, role_codes, capabilities }
+ *
+ * 不接受前端声明的角色或能力位 —— 一律以 identity 里的后端结果为准。
+ */
+export function signIn(identity = {}) {
+  const roleCodes = Array.isArray(identity.role_codes) ? identity.role_codes : []
+  const capabilities = Array.isArray(identity.capabilities) ? identity.capabilities : []
+  const isAdmin = roleCodes.includes('admin')
+
   authStore.loggedIn = true
-  authStore.userId = ''
-  authStore.role = role || 'student'
-  authStore.roleCodes = []
-  authStore.capabilities = []
-  authStore.backendSynced = false
-  authStore.displayName = displayName?.trim() || `${roleMeta(authStore.role).label}演示账号`
-  /*
-   * 演示约定：教师角色可在登录时勾选两项独立授权（后端可用时会由真实能力位同步覆盖）。
-   */
-  authStore.contentAdmin = !!contentAdmin
-  authStore.canReview = !!canReview
+  authStore.token = identity.access_token || ''
+  authStore.userId = identity.user_id || ''
+  authStore.roleCodes = roleCodes
+  authStore.capabilities = capabilities
+  authStore.role = roleFromCodes(roleCodes)
+  authStore.backendSynced = true
+  authStore.displayName = identity.display_name || '账号'
+  authStore.contentAdmin = isAdmin || capabilities.includes('content_admin')
+  authStore.canReview = isAdmin || capabilities.includes('reviewer')
   persistAuth()
   return authStore
 }
@@ -91,12 +117,13 @@ export function signIn({ role, displayName, contentAdmin, canReview }) {
 /** 退出登录，回到登录界面 */
 export function signOut() {
   authStore.loggedIn = false
+  authStore.token = ''
   authStore.userId = ''
   authStore.role = 'student'
   authStore.roleCodes = []
   authStore.capabilities = []
   authStore.backendSynced = false
-  authStore.displayName = '学生演示账号'
+  authStore.displayName = ''
   authStore.contentAdmin = false
   authStore.canReview = false
   try {
@@ -104,20 +131,21 @@ export function signOut() {
   } catch (_) {}
 }
 
-/** 恢复上次的登录态（刷新页面不丢失角色） */
+/** 恢复上次的登录态（刷新页面不丢失身份） */
 export function restoreAuth() {
   try {
     const raw = localStorage.getItem('campus-auth')
     if (!raw) return
     const saved = JSON.parse(raw)
-    if (saved?.role) {
+    if (saved?.token) {
       authStore.loggedIn = true
+      authStore.token = saved.token
       authStore.userId = saved.userId || ''
-      authStore.role = saved.role
       authStore.roleCodes = Array.isArray(saved.roleCodes) ? saved.roleCodes : []
       authStore.capabilities = Array.isArray(saved.capabilities) ? saved.capabilities : []
+      authStore.role = roleFromCodes(authStore.roleCodes)
       authStore.backendSynced = !!saved.backendSynced
-      authStore.displayName = saved.displayName || '演示账号'
+      authStore.displayName = saved.displayName || '账号'
       authStore.contentAdmin = !!saved.contentAdmin
       authStore.canReview = !!saved.canReview
     }

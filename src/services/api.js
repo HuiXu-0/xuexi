@@ -10,33 +10,21 @@
  * 换部署环境时改 `.env` 即可，不用动代码。
  *
  * ## 登录态怎么来
- * 登录页目前只让用户选角色（原型交互），没有账号密码。
- * 这里把**角色映射到后端的演示账号**，需要调接口时自动换一枚 JWT：
+ * 用户用**真实账号**登录或注册，后端返回 JWT 与真实身份（角色码 + 能力位）。
  *
- *     学生 → student@campus.test
- *     教师 → teacher@campus.test
- *     管理员 → admin@campus.test
+ * 早前这里有一张「角色 → 后端演示账号」的映射表：页面按当前选中的角色，
+ * 自动去后端换一枚演示账号的 token。那意味着任何人在界面上选一个身份，
+ * 就能拿到教师/管理员权限 —— 前端选的角色与后端权限完全是两回事。
  *
- * 注意：这只是把「界面上的角色」换成「后端认的账号」，
- * **权限判定全在后端**（permission_service）—— 前端传的任何一个身份声明都不可信。
- * token 按角色缓存，后端撤销权限后重新登录即可生效。
+ * 2026-12-03 起（D1/D2 决策）：**没有真实 token 就不发请求**。
+ * 演示账号仍可用于本地体验 —— 登录页的「演示账号」卡片会把它填进表单，
+ * 登录后的身份与权限同样由后端解析。
  */
 
-import { authStore, applyBackendIdentity } from '../stores/auth.js'
+import { authStore, applyBackendIdentity, signIn, signOut } from '../stores/auth.js'
 
 export const API_BASE =
   (import.meta.env.VITE_API_BASE || 'http://127.0.0.1:8000').replace(/\/$/, '')
-
-/** 角色 → 后端演示账号 */
-const DEMO_ACCOUNTS = {
-  student: 'student@campus.test',
-  teacher: 'teacher@campus.test',
-  admin: 'admin@campus.test',
-}
-const DEMO_PASSWORD = 'campus2026'
-
-/** token 缓存：按角色存，切换角色时自动换 */
-const tokenCache = new Map()
 
 /** 后端不可达时的提示（不抛异常，让调用方决定降级） */
 export class ApiError extends Error {
@@ -50,24 +38,101 @@ export class ApiError extends Error {
   }
 }
 
-/** 取当前角色对应的 token，没有就登录一次 */
-export async function ensureToken() {
-  const role = authStore.role || 'student'
-  if (tokenCache.has(role)) return tokenCache.get(role)
+/** 读响应体；解析失败返回 null */
+async function readJson(res) {
+  const text = await res.text()
+  if (!text) return null
+  try {
+    return JSON.parse(text)
+  } catch (_) {
+    return null
+  }
+}
 
-  const account = DEMO_ACCOUNTS[role] || DEMO_ACCOUNTS.student
+/**
+ * 把后端的错误形状转成 ApiError。
+ *
+ * 后端有两种错误形状：
+ *   AppError       → { error: { message, code, retryable, trace_id } }
+ *   HTTPException  → { detail: "中文说明" } 或 { detail: { validation_errors: [...] } }
+ * 早前只读 data.error，detail 全丢 —— 用户只看到「请求失败（422）」，
+ * 连「计划阶段为空」这种确定性校验结果都看不到。
+ */
+function toApiError(data, status) {
+  const err = data?.error || {}
+  const detail = data?.detail
+  const detailText =
+    typeof detail === 'string'
+      ? detail
+      : Array.isArray(detail?.validation_errors)
+        ? detail.validation_errors.join('；')
+        : detail && typeof detail === 'object'
+          ? Object.values(detail).flat().join('；')
+          : ''
+  // AppError 的校验明细（Pydantic 422 会挂在 details 上）
+  const detailMsgs = Array.isArray(err.details) && err.details.length
+    ? err.details.map((d) => d.msg || d.message).filter(Boolean).join('；')
+    : ''
+  return new ApiError(
+    err.message || detailText || detailMsgs || `请求失败（${status}）`,
+    {
+      status,
+      code: err.code || '',
+      retryable: !!err.retryable,
+      traceId: err.trace_id || '',
+    },
+  )
+}
+
+/**
+ * 取当前用户的 token。
+ *
+ * **没有真实 token 就不发请求** —— 早前这里是「按当前角色去后端换一枚演示账号的
+ * token」，于是任何人在界面上选一个身份，就能拿到教师/管理员权限。
+ */
+export async function ensureToken() {
+  if (authStore.token) return authStore.token
+  throw new ApiError('请先登录后再使用该功能。', { status: 401 })
+}
+
+/**
+ * 登录。
+ *
+ * @param {string} account 邮箱或显示名称
+ * @param {string} password 密码
+ * @returns {Promise<object>} 后端返回的身份（access_token / role_codes / capabilities）
+ */
+export async function loginAccount(account, password) {
   const res = await fetch(`${API_BASE}/api/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ account, password: DEMO_PASSWORD }),
+    body: JSON.stringify({ account, password }),
   })
-  if (!res.ok) {
-    throw new ApiError('后端登录失败', { status: res.status })
-  }
-  const data = await res.json()
-  tokenCache.set(role, data.access_token)
-  applyBackendIdentity(data)
-  return data.access_token
+  const data = await readJson(res)
+  if (!res.ok) throw toApiError(data, res.status)
+  signIn(data)
+  return data
+}
+
+/**
+ * 注册。
+ *
+ * 注册出来的账号一律是学生（D1）—— 教师与平台管理员由管理员在
+ * 「账号与权限」里授予基础角色。
+ *
+ * @param {{email: string, display_name: string, password: string, agreement: boolean}} payload
+ * @returns {Promise<object>} 后端返回的身份（注册成功即已登录）
+ */
+export async function registerAccount(payload) {
+  const res = await fetch(`${API_BASE}/api/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  const data = await readJson(res)
+  if (!res.ok) throw toApiError(data, res.status)
+  signIn(data)
+  return data
 }
 
 /** 同步后端 /api/auth/me 的真实角色与能力位 */
@@ -78,9 +143,9 @@ export async function syncAuthMe({ timeout = 4000 } = {}) {
   return me
 }
 
-/** 清掉 token 缓存（后端改了密钥或撤销权限时用） */
+/** 清掉当前 token（退出登录、后端改了密钥或撤销权限时用） */
 export function resetToken() {
-  tokenCache.clear()
+  signOut()
 }
 
 /**
@@ -119,38 +184,9 @@ export async function apiFetch(path, options = {}) {
   }
   clearTimeout(timer)
 
-  let data = null
-  const text = await res.text()
-  if (text) {
-    try {
-      data = JSON.parse(text)
-    } catch (_) {
-      data = null
-    }
-  }
-
+  const data = await readJson(res)
   if (!res.ok) {
-    // 后端有两种错误形状：
-    //   AppError       → { error: { message, code, retryable, trace_id } }
-    //   HTTPException  → { detail: "中文说明" } 或 { detail: { validation_errors: [...] } }
-    // 早前只读 data.error，detail 全丢 —— 用户只看到「请求失败（422）」，
-    // 连「计划阶段为空」这种确定性校验结果都看不到。
-    const err = data?.error || {}
-    const detail = data?.detail
-    const detailText =
-      typeof detail === "string"
-        ? detail
-        : Array.isArray(detail?.validation_errors)
-          ? detail.validation_errors.join("；")
-          : detail && typeof detail === "object"
-            ? Object.values(detail).flat().join("；")
-            : ""
-    throw new ApiError(err.message || detailText || `请求失败（${res.status}）`, {
-      status: res.status,
-      code: err.code || "",
-      retryable: !!err.retryable,
-      traceId: err.trace_id || "",
-    })
+    throw toApiError(data, res.status)
   }
   return data
 }

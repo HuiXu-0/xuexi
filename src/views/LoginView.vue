@@ -2,9 +2,9 @@
 import { ref, computed, reactive, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
-import { userRoles, roleMeta } from '../data/dict.js'
-import { signIn, authStore } from '../stores/auth.js'
-import { resetToken, syncAuthMe } from '../services/api.js'
+import { userRoles } from '../data/dict.js'
+import { authStore } from '../stores/auth.js'
+import { loginAccount, registerAccount } from '../services/api.js'
 import { showToast } from '../composables/useToast.js'
 
 const router = useRouter()
@@ -13,34 +13,48 @@ const mode = ref('login')
 const isRegister = computed(() => mode.value === 'register')
 
 /**
- * 角色选择：设计书 §3.1 定义了学生 / 教师 / 平台管理员三类角色，
- * 各自可见的导航与可执行的操作不同。角色在登录界面选定，登录后即固定。
+ * 身份不再由前端声明（D1 决策，2026-12-03）。
+ *
+ * 早前这里是「选一个身份 → 登录后就是这个身份」，
+ * 于是任何人在界面上点一下就能拿到教师/管理员权限 ——
+ * 前端选的角色与后端权限完全是两回事。
+ *
+ * 现在角色**一律由后端解析**：账号实际拥有什么角色，登录后就是什么角色。
+ * 下面这三张卡片的作用改成「**演示账号快捷填充**」——
+ * 点一下把对应的演示账号填进表单，本地体验时不必手打。
  */
 const selectedRole = ref('student')
 const roleOptions = userRoles
 
-/**
- * 校级内容管理授权（设计书 §4.2）。
- * 只有教师角色才可能获得该授权；没有它时教师端展示的是申请说明，
- * 而不是可误触的虚假操作按钮。
- */
-const contentAdminGranted = ref(false)
-/** 是否申请「内容审核职责」（§6.4，与校级内容管理授权相互独立） */
-const reviewGranted = ref(false)
+/** 本地体验用的演示账号（种子数据创建，密码统一） */
+const DEMO_ACCOUNTS = {
+  student: 'student@campus.test',
+  teacher: 'teacher@campus.test',
+  admin: 'admin@campus.test',
+}
+const DEMO_PASSWORD = 'campus2026'
+
+/** 点演示账号卡片：把账号与密码填进表单 */
+function pickDemoAccount(r) {
+  selectedRole.value = r.key
+  identifier.value = DEMO_ACCOUNTS[r.key] || ''
+  password.value = DEMO_PASSWORD
+  clearErrors()
+}
 
 const identifier = ref('')
 const displayName = ref('')
-const school = ref('')
 const password = ref('')
 const confirmPassword = ref('')
 const remember = ref(false)
 const agreement = ref(false)
 const showPassword = ref(false)
+/** 提交中：避免重复点击 */
+const submitting = ref(false)
 const showConfirm = ref(false)
 
 const identifierRef = ref(null)
 const displayNameRef = ref(null)
-const schoolRef = ref(null)
 const passwordRef = ref(null)
 const confirmRef = ref(null)
 const demoEnterRef = ref(null)
@@ -49,7 +63,6 @@ const demoEnterRef = ref(null)
 const errors = reactive({
   identifier: '',
   displayName: '',
-  school: '',
   password: '',
   confirm: '',
   agreement: '',
@@ -70,7 +83,7 @@ const intro = computed(() =>
         accent: '开启你的学习旅程。',
         desc: '注册一个账号，把课程笔记、项目案例和小组讨论沉淀成可持续积累的个人学习空间。',
         benefits: [
-          { icon: 'i-grid', title: '建立你的学习档案', desc: '展示名称、所在院系与学习方向，让同行者更容易找到你。' },
+          { icon: 'i-grid', title: '建立你的学习档案', desc: '展示名称与学习方向，让同行者更容易找到你。' },
           { icon: 'i-spark', title: '从第一天就开始沉淀', desc: '发布的笔记与案例会被整理、检索，成为别人可复用的经验。' },
           { icon: 'i-shield', title: '自主管理可见范围', desc: '自己决定哪些内容公开、哪些仅自己可见，权限逐项校验。' },
         ],
@@ -92,11 +105,11 @@ const title = computed(() => (isRegister.value ? '创建你的学习账号' : '�
 
 const subtitle = computed(() =>
   isRegister.value
-    ? '填写基础信息，先体验注册表单。正式版需完成校园身份验证。'
+    ? '填写邮箱与密码即可创建账号。注册后默认为学生身份，教师与平台管理员由管理员授权。'
     : '使用校园邮箱、学号或用户名继续。'
 )
-const submitLabel = computed(() => (isRegister.value ? '创建演示账号' : '登录并继续'))
-const demoEnterLabel = ref('暂不登录，先体验平台')
+const submitLabel = computed(() => (isRegister.value ? '创建账号' : '登录并继续'))
+const demoEnterLabel = ref('用演示账号快速体验')
 
 /** 密码强度：长度 + 字母数字组合 + 符号 */
 const strength = computed(() => {
@@ -116,7 +129,7 @@ const strength = computed(() => {
   ][score]
 })
 
-const hasMinLength = computed(() => password.value.length >= 6)
+const hasMinLength = computed(() => password.value.length >= 8)
 const hasMixed = computed(() => /[A-Za-z]/.test(password.value) && /\d/.test(password.value))
 
 function setMode(next) {
@@ -129,7 +142,7 @@ function setMode(next) {
   password.value = ''
   confirmPassword.value = ''
   agreement.value = false
-  demoEnterLabel.value = isRegister.value ? '先跳过注册，体验平台' : '暂不登录，先体验平台'
+  demoEnterLabel.value = '用演示账号快速体验'
   /*
    * 这里**不自动聚焦**输入框。
    * 之前切换后 40ms 就把焦点交给首个输入框，而此时切换动画（260ms）还没结束 ——
@@ -153,7 +166,6 @@ function focusField(name) {
   const map = {
     identifier: identifierRef,
     displayName: displayNameRef,
-    school: schoolRef,
     password: passwordRef,
     confirm: confirmRef,
   }
@@ -163,17 +175,17 @@ function focusField(name) {
   el.scrollIntoView({ behavior: 'smooth', block: 'center' })
 }
 
-function onSubmit() {
+async function onSubmit() {
   notice.visible = false
   clearErrors()
 
   if (!identifier.value.trim()) {
-    errors.identifier = '请输入校园邮箱、学号或用户名。'
+    errors.identifier = '请输入校园邮箱或用户名。'
     focusField('identifier')
     return
   }
-  if (password.value.length < 6) {
-    errors.password = '密码至少需要 6 位字符。'
+  if (!password.value) {
+    errors.password = '请输入密码。'
     focusField('password')
     return
   }
@@ -183,9 +195,14 @@ function onSubmit() {
       focusField('displayName')
       return
     }
-    if (!school.value.trim()) {
-      errors.school = '请填写学校或院系名称。'
-      focusField('school')
+    if (password.value.length < 8) {
+      errors.password = '密码至少需要 8 位字符。'
+      focusField('password')
+      return
+    }
+    if (!/[A-Za-z]/.test(password.value) || !/\d/.test(password.value)) {
+      errors.password = '密码需要同时包含字母与数字。'
+      focusField('password')
       return
     }
     if (confirmPassword.value !== password.value) {
@@ -205,23 +222,40 @@ function onSubmit() {
     } catch (_) {}
   }
 
-  /* 记录角色，登录后按角色驱动导航与权限 */
-  const name = displayName.value.trim() || identifier.value.trim()
-  signIn({
-    role: selectedRole.value,
-    displayName: name,
-    contentAdmin: contentAdminGranted.value,
-    canReview: reviewGranted.value,
-  })
-  resetToken()
-  syncAuthMe({ timeout: 2500 }).catch(() => null)
+  submitting.value = true
+  try {
+    if (isRegister.value) {
+      /* 注册成功即已登录：后端直接返回 token 与真实身份 */
+      await registerAccount({
+        email: identifier.value.trim(),
+        display_name: displayName.value.trim(),
+        password: password.value,
+        agreement: agreement.value,
+      })
+      setNotice('注册成功', '账号已创建，已为你自动登录。')
+    } else {
+      await loginAccount(identifier.value.trim(), password.value)
+    }
+    const landing = landingFor(authStore.role)
+    router.push({ name: landing })
+  } catch (err) {
+    const msg = err?.message || '操作失败，请稍后重试。'
+    if (isRegister.value) {
+      errors.identifier = msg
+    } else {
+      errors.password = msg
+    }
+    setNotice(isRegister.value ? '注册未完成' : '登录未成功', msg, true)
+  } finally {
+    submitting.value = false
+  }
+}
 
-  setNotice(
-    isRegister.value ? '注册表单校验完成' : '登录表单校验完成',
-    `这只是前端交互演示，未创建或验证真实账号。已按「${roleMeta(selectedRole.value).label}」身份进入，导航与权限会随之变化。`
-  )
-  demoEnterLabel.value = isRegister.value ? '进入平台开始体验' : '继续体验平台'
-  demoEnterRef.value?.focus({ preventScroll: true })
+/** 按后端解析出的角色决定落地页 */
+function landingFor(role) {
+  if (role === 'admin') return 'admin'
+  if (role === 'teacher') return 'teacher'
+  return 'home'
 }
 
 function onHelp() {
@@ -233,30 +267,23 @@ function onHelp() {
 
 async function enterPlatform() {
   /*
-   * 始终以登录页当前选定的角色建立会话。
-   * 之前只在「未登录」时才写角色，导致已登录教师后再来选学生，
-   * 导航与权限仍停留在教师身份 —— 角色选择形同虚设。
+   * 「快速体验」= 用对应的演示账号真登录一次。
+   *
+   * 早前这里是直接 signIn({ role: selectedRole }) —— 不发任何请求、
+   * 不换任何 token，界面就变成了那个角色。现在角色由后端解析，
+   * 想体验某个角色的界面，就必须真的用那个角色的账号登录。
    */
-  signIn({
-    role: selectedRole.value,
-    displayName: displayName.value.trim() || identifier.value.trim(),
-    contentAdmin: contentAdminGranted.value,
-    canReview: reviewGranted.value,
-  })
-  resetToken()
-  await syncAuthMe({ timeout: 2500 }).catch(() => null)
-
-  /*
-   * 按角色进入对应工作台，而不是一律回学生首页。
-   * 教师/管理员选完身份还得再点一次顶栏导航才能到自己的工作台，
-   * 这个多余步骤让人以为身份没生效。
-   */
-  const landing = {
-    teacher: 'teacher',
-    admin: 'admin',
-    student: 'home',
+  const account = DEMO_ACCOUNTS[selectedRole.value]
+  if (!account) return
+  submitting.value = true
+  try {
+    await loginAccount(account, DEMO_PASSWORD)
+    router.push({ name: landingFor(authStore.role) })
+  } catch (err) {
+    setNotice('无法连接后端', err?.message || '请确认后端服务已启动。', true)
+  } finally {
+    submitting.value = false
   }
-  router.push({ name: landing[selectedRole.value] || 'home' })
 }
 
 onMounted(() => {
@@ -352,13 +379,19 @@ onMounted(() => {
       <div class="auth-form-stack">
       <Transition name="swap">
         <form :key="mode" novalidate class="auth-form" @submit.prevent="onSubmit">
-        <!-- 角色选择：决定登录后的导航与可操作范围 -->
-        <div class="auth-role">
+        <!--
+          演示账号快捷填充。
+
+          **这里不再是「选择身份」** —— 早前它选出的角色会直接决定登录后的权限，
+          于是点一下「平台管理员」就真的成了管理员。
+          现在角色一律由后端解析（设计书 §9.1）；这三张卡片只负责把演示账号填进表单。
+        -->
+        <div v-if="!isRegister" class="auth-role">
           <div class="auth-role-head">
-            <label>选择身份</label>
-            <span>不同身份的可见导航与操作权限不同</span>
+            <label>演示账号</label>
+            <span>点击自动填入账号与密码，用于本地体验</span>
           </div>
-          <div class="auth-role-list" role="radiogroup" aria-label="选择身份">
+          <div class="auth-role-list" role="radiogroup" aria-label="选择演示账号">
             <button
               v-for="r in roleOptions"
               :key="r.key"
@@ -367,7 +400,7 @@ onMounted(() => {
               type="button"
               role="radio"
               :aria-checked="String(selectedRole === r.key)"
-              @click="selectedRole = r.key"
+              @click="pickDemoAccount(r)"
             >
               <span class="auth-role-icon"><AppIcon :name="r.icon" /></span>
               <span class="auth-role-text">
@@ -375,28 +408,6 @@ onMounted(() => {
                 <small>{{ r.desc }}</small>
               </span>
             </button>
-          </div>
-
-          <!--
-            教师可额外申请两项**相互独立**的授权。
-            设计书 §3.3 权限矩阵里「教师」这一档内部还要再分：
-            有没有内容审核职责、有没有校级内容管理权 —— 两项互不包含。
-          -->
-          <div v-if="selectedRole === 'teacher'" class="auth-grant-list">
-            <label class="auth-extra-grant">
-              <input v-model="contentAdminGranted" type="checkbox" />
-              <span>
-                <strong>同时申请「校级内容管理」授权</strong>
-                <small>普通教师默认没有该权限；勾选后可在教师端维护校级通知。</small>
-              </span>
-            </label>
-            <label class="auth-extra-grant">
-              <input v-model="reviewGranted" type="checkbox" />
-              <span>
-                <strong>同时申请「内容审核职责」</strong>
-                <small>用于处理被分配的审核任务；未获授权时不会显示审核队列。</small>
-              </span>
-            </label>
           </div>
         </div>
 
@@ -424,41 +435,27 @@ onMounted(() => {
           <p v-if="errors.identifier" id="errIdentifier" class="auth-error">{{ errors.identifier }}</p>
         </div>
 
-        <!-- 注册的次要字段并排，避免表单过高 -->
-        <div v-if="isRegister" class="auth-grid">
-          <div class="auth-field" :class="{ filled: !!displayName }">
-            <label for="authDisplayName">平台显示名称</label>
-            <div class="auth-input-wrap" :class="{ 'is-error': errors.displayName }">
-              <AppIcon name="i-grid" />
-              <input
-                id="authDisplayName"
-                ref="displayNameRef"
-                v-model="displayName"
-                autocomplete="nickname"
-                placeholder=" "
-                :aria-invalid="!!errors.displayName"
-                required
-              />
-            </div>
-            <p v-if="errors.displayName" class="auth-error">{{ errors.displayName }}</p>
+        <!--
+          注册时的显示名称字段。
+          原来这里是一个两列 grid（显示名称 + 学校/院系），D3 决定「学校/院系」
+          暂不入库 —— 改字段要动表结构，先不做。现在只剩一个字段，
+          外层 grid 也一并去掉，否则单列会占掉半幅宽度。
+        -->
+        <div v-if="isRegister" class="auth-field" :class="{ filled: !!displayName }">
+          <label for="authDisplayName">平台显示名称</label>
+          <div class="auth-input-wrap" :class="{ 'is-error': errors.displayName }">
+            <AppIcon name="i-grid" />
+            <input
+              id="authDisplayName"
+              ref="displayNameRef"
+              v-model="displayName"
+              autocomplete="nickname"
+              placeholder=" "
+              :aria-invalid="!!errors.displayName"
+              required
+            />
           </div>
-
-          <div class="auth-field" :class="{ filled: !!school }">
-            <label for="authSchool">学校 / 院系</label>
-            <div class="auth-input-wrap" :class="{ 'is-error': errors.school }">
-              <AppIcon name="i-book" />
-              <input
-                id="authSchool"
-                ref="schoolRef"
-                v-model="school"
-                autocomplete="organization"
-                placeholder=" "
-                :aria-invalid="!!errors.school"
-                required
-              />
-            </div>
-            <p v-if="errors.school" class="auth-error">{{ errors.school }}</p>
-          </div>
+          <p v-if="errors.displayName" id="errDisplayName" class="auth-error">{{ errors.displayName }}</p>
         </div>
 
         <div class="auth-field" :class="{ filled: !!password }">
@@ -544,14 +541,14 @@ onMounted(() => {
         </label>
         <p v-if="errors.agreement" id="errAgreement" class="auth-error">{{ errors.agreement }}</p>
 
-        <button class="solid-btn auth-submit" type="submit">
-          {{ submitLabel }} <AppIcon name="i-arrow" />
+        <button class="solid-btn auth-submit" type="submit" :disabled="submitting">
+          {{ submitting ? '处理中…' : submitLabel }} <AppIcon name="i-arrow" />
         </button>
         </form>
       </Transition>
       </div>
 
-      <div class="auth-divider">前端演示版本</div>
+      <div class="auth-divider">或</div>
 
       <button
         ref="demoEnterRef"
@@ -564,7 +561,7 @@ onMounted(() => {
 
       <div class="auth-demo-note">
         <AppIcon name="i-info" />
-        <span>当前未接入真实账号系统。此表单仅演示界面与基本输入校验，不会创建真实账号、验证校园身份或向服务器发送密码。</span>
+        <span>账号为真实账号：注册后默认是学生身份，教师与平台管理员需由管理员在「账号与权限」中授予。演示账号仅用于本地体验。</span>
       </div>
 
       <div class="auth-back">

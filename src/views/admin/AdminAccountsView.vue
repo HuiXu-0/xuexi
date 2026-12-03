@@ -123,9 +123,25 @@ const stats = computed(() => [
 const pending = ref({ id: '', action: '' })
 const selectedCapability = ref('reviewer')
 
+/**
+ * 基础角色（教师 / 平台管理员）的授予与撤销。
+ *
+ * 注册出来的账号一律是学生（D1 决策）—— 教师与平台管理员的唯一来源就是这里。
+ * 早前**没有任何入口**能把账号升为教师或管理员：
+ * `UserRole` 的写入点全项目只有 seed 脚本与测试，
+ * 于是教师端、管理员端的账号只能从库里手工造。
+ */
+const selectedRole = ref('teacher')
+const BASE_ROLE_OPTIONS = [
+  { code: 'teacher', label: '教师 (teacher)' },
+  { code: 'admin', label: '平台管理员 (admin)' },
+]
+
 const actionMeta = {
   assign: { label: '授予能力位/权限', hint: '请说明授予该权限的依据（课程、职责或授权文件）。', danger: false },
   revoke: { label: '撤销能力位/权限', hint: '请说明撤销原因与生效范围。', danger: true },
+  assignRole: { label: '授予基础角色', hint: '请说明授予该角色的依据（任职文件、课程安排或审批结论）。', danger: false },
+  revokeRole: { label: '撤销基础角色', hint: '请说明撤销原因。撤销后该账号将失去对应角色的全部权限。', danger: true },
   restrict: { label: '限制发布功能', hint: '请说明限制原因与期限。', danger: true },
   release: { label: '解除限制', hint: '可说明解除依据。', danger: false },
   ban: { label: '暂时封禁账号', hint: '请说明封禁依据。单次低风险问题不应直接封禁。', danger: true },
@@ -139,6 +155,13 @@ function ask(acc, action) {
     selectedCapability.value = acc.capabilities[0].code
   } else {
     selectedCapability.value = 'reviewer'
+  }
+  if (action === 'revokeRole') {
+    // 默认选中该账号已有的、最高的一个基础角色
+    const owned = (acc.roleCodes || []).filter((c) => c === 'teacher' || c === 'admin')
+    selectedRole.value = owned.length ? owned[owned.length - 1] : 'teacher'
+  } else {
+    selectedRole.value = 'teacher'
   }
 }
 
@@ -162,6 +185,14 @@ async function confirm({ reason, caseNo }) {
       if (action === 'assign' || action === 'revoke') {
         body.capability = selectedCapability.value
       }
+      if (action === 'assignRole') {
+        body.action = 'assign'
+        body.role_code = selectedRole.value
+      }
+      if (action === 'revokeRole') {
+        body.action = 'revoke'
+        body.role_code = selectedRole.value
+      }
       if (action === 'restrict') {
         body.scope = 'restrict_publish'
       }
@@ -181,6 +212,8 @@ async function confirm({ reason, caseNo }) {
   const map = {
     assign: { type: 'assign', status: 'normal' },
     revoke: { type: 'revoke', status: 'restricted' },
+    assignRole: { type: 'assign', status: 'normal', roleChange: 'add' },
+    revokeRole: { type: 'revoke', status: 'normal', roleChange: 'remove' },
     restrict: { type: 'restrict', status: 'restricted' },
     release: { type: 'release', status: 'normal' },
     ban: { type: 'ban', status: 'banned' },
@@ -197,10 +230,21 @@ async function confirm({ reason, caseNo }) {
     caseNo: caseNo || acc.id,
     mutate: () => {
       const cur = adminStore.accounts[acc.id] || {}
+      /* 基础角色变更：本地演示数据只更新展示用的角色文案 */
+      let roleText = acc.role
+      if (cfg.roleChange) {
+        const label = ROLE_LABELS[selectedRole.value] || selectedRole.value
+        const parts = String(acc.role || '')
+          .split('、')
+          .filter((p) => p && p !== label)
+        if (cfg.roleChange === 'add') parts.push(label)
+        roleText = parts.length ? parts.join('、') : '未分配'
+      }
       adminStore.accounts[acc.id] = {
         ...cur,
         status: cfg.status,
         scope: cfg.status === 'normal' ? '仅本人内容' : cur.scope || acc.scope,
+        role: roleText,
         violations: cur.violations ?? acc.violations,
         appealNote: action === 'appeal' ? reason : cur.appealNote,
         appealResult: action === 'appeal' ? '申诉已受理，处罚已复核调整' : cur.appealResult,
@@ -288,6 +332,12 @@ async function confirm({ reason, caseNo }) {
           <div class="page-actions mt-12">
             <button class="mini-btn" @click="ask(a, 'assign')">授予能力位</button>
             <button class="mini-btn" @click="ask(a, 'revoke')">撤销能力位</button>
+            <!--
+              基础角色授予 / 撤销。
+              注册出来的账号一律是学生 —— 教师与平台管理员的唯一来源就是这里。
+            -->
+            <button class="mini-btn" @click="ask(a, 'assignRole')">授予基础角色</button>
+            <button class="mini-btn" @click="ask(a, 'revokeRole')">撤销基础角色</button>
             <button
               v-if="a.status !== 'restricted'"
               class="mini-btn"
@@ -321,6 +371,18 @@ async function confirm({ reason, caseNo }) {
             <select :id="`cap-${a.id}`" v-model="selectedCapability" class="page-select">
               <option v-for="c in CAPABILITY_OPTIONS" :key="c.code" :value="c.code">
                 {{ c.label }}
+              </option>
+            </select>
+          </div>
+
+          <div
+            v-if="pending.id === a.id && (pending.action === 'assignRole' || pending.action === 'revokeRole')"
+            class="form-row mt-10"
+          >
+            <label :for="`role-${a.id}`">选择基础角色</label>
+            <select :id="`role-${a.id}`" v-model="selectedRole" class="page-select">
+              <option v-for="r in BASE_ROLE_OPTIONS" :key="r.code" :value="r.code">
+                {{ r.label }}
               </option>
             </select>
           </div>

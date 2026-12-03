@@ -33,6 +33,9 @@ class AccountAction(BaseModel):
     scope: str | None = None
     capability: str | None = None
     scope_grant_id: str | None = None
+    # 基础角色（student / teacher / admin）——
+    # 注册出来的账号永远是 student；教师与管理员由管理员在这里授予（D1/D2 决策）。
+    role_code: str | None = None
 
 
 class ReportAction(BaseModel):
@@ -100,6 +103,30 @@ def account_action(
     result = ""
 
     if action == "assign":
+        # 授基础角色（teacher / admin）—— 与能力位是两条独立的授权线。
+        # 给了 role_code 就走这条；没给才是授能力位。
+        if payload.role_code:
+            from app.services import registration_service as reg
+
+            result = reg.grant_base_role(
+                db,
+                user_id=user_id,
+                role_code=payload.role_code,
+                granted_by=ctx.user_id,
+            )
+            db.commit()
+            audit_service.record_audit(
+                db,
+                actor_type="user",
+                actor_id=ctx.user_id,
+                action=f"account.assign_role.{payload.role_code}",
+                target_type="user",
+                target_id=user_id,
+                reason=payload.reason,
+                result=result,
+            )
+            return {"user_id": user_id, "action": action, "result": result}
+
         # 授予能力位（角色 + 能力位模型，设计书 §12）
         from app.models.users import ScopeGrant, UserCapability
         import uuid
@@ -140,6 +167,25 @@ def account_action(
         result = f"已授予能力位「{payload.capability}」"
 
     elif action == "revoke":
+        if payload.role_code:
+            from app.services import registration_service as reg
+
+            result = reg.revoke_base_role(
+                db, user_id=user_id, role_code=payload.role_code
+            )
+            db.commit()
+            audit_service.record_audit(
+                db,
+                actor_type="user",
+                actor_id=ctx.user_id,
+                action=f"account.revoke_role.{payload.role_code}",
+                target_type="user",
+                target_id=user_id,
+                reason=payload.reason,
+                result=result,
+            )
+            return {"user_id": user_id, "action": action, "result": result}
+
         from app.models.users import UserCapability
 
         cap = db.query(UserCapability).filter(
