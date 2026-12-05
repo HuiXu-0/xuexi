@@ -80,6 +80,16 @@ _SKIP_REASON = (
 def engine():
     # 放在 fixture 里 skip —— conftest 模块级的 pytestmark 对测试模块无效
     if not _MYSQL_OK:
+        # CI 里必须**失败**，不能跳过。
+        #
+        # 全部跳过的套件退出码是 0 —— CI 会把它当成「测试通过」。
+        # 那等于装了一条永远绿的流水线：后端代码全挂了，CI 也是绿的。
+        if os.environ.get("CI"):
+            pytest.exit(
+                "CI 环境下 MySQL 不可用，测试无法进行：\n" f"  {_MYSQL_ERR}\n"
+                f"  连接串: {TEST_DB_URL}",
+                returncode=1,
+            )
         pytest.skip(_SKIP_REASON, allow_module_level=True)
 
     eng = create_engine(

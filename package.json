@@ -5,8 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/check-routes.mjs && node scripts/check-assets.mjs && vite build && node scripts/generate-404.js",
+    "build": "npm run check:all && vite build && node scripts/generate-404.js",
     "build:local": "vite build && node scripts/generate-404.js",
+    "check:all": "node scripts/check-routes.mjs && node scripts/check-assets.mjs && node scripts/check-frontend-contract.mjs && node scripts/check-vocab.mjs",
     "check:routes": "node scripts/check-routes.mjs",
     "check:assets": "node scripts/check-assets.mjs",
     "check:widths": "node scripts/check-widths.mjs",
