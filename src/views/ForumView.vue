@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { onMounted, ref, computed } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import EmptyState from '../components/EmptyState.vue'
 import { forumGroupFilters, forumGroups, forumPostsSeed, forumRules } from '../data/pages.js'
@@ -7,33 +7,62 @@ import { demoStore, toggleJoin } from '../stores/demo.js'
 import { showToast } from '../composables/useToast.js'
 import { openCreateForm } from '../composables/useModal.js'
 import { createSchemas } from '../data/createSchemas.js'
+import { useApiList } from '../composables/useApiList.js'
+import { mapForumGroup, mapForumPost, mergeByTitle } from '../services/resourceCard.js'
 
 const groupFilter = ref('all')
 const groupQuery = ref('')
 const postQuery = ref('')
 
 /** 静态小组 + 本地新建的小组 */
-const allGroups = computed(() => [
-  ...demoStore.groups.map((g) => ({
-    id: `local-${g.title}`,
-    origin: g.origin || 'student',
-    originLabel: g.origin === 'teacher' ? '教师创建' : '学生创建',
-    originClass: g.origin === 'teacher' ? 'blue' : 'green',
-    visibility: ({ public: '公开组', campus: '校内可见', members: '成员可见' })[g.visibility] || '范围待设置',
-    demoLabel: '本地新建',
-    title: g.title,
-    desc: g.description,
-    tags: [g.category || '学习交流'],
-    metas: ['本地演示小组', '实际成员数据待接入'],
-    detailItem: null,
-    detailLabel: '查看详情',
-    joinLabel: ({ open: '加入小组', apply: '申请加入', invite: '邀请加入' })[g.joinMode] || '查看小组',
-    joinMode: g.joinMode === 'apply' ? '申请' : '',
-    keywords: `${g.title} ${g.description} ${g.category || ''}`,
-    isLocal: true,
-  })),
-  ...forumGroups.map((g) => ({ ...g, isLocal: false })),
-])
+/** 小组与帖子都从后端读 —— 论坛表早前有数据、种子也导入了，却没有任何读接口。 */
+const {
+  items: backendGroups,
+  error: groupListError,
+  load: loadGroups,
+} = useApiList('/api/forum/groups', { fallback: forumGroups })
+
+const {
+  items: backendPosts,
+  error: postListError,
+  load: loadPosts,
+} = useApiList('/api/forum/posts', { fallback: forumPostsSeed })
+
+onMounted(() => {
+  loadGroups()
+  loadPosts()
+})
+
+const allGroups = computed(() => {
+  const local = [
+    ...demoStore.groups.map((g) => ({
+      id: `local-${g.title}`,
+      origin: g.origin || 'student',
+      originLabel: g.origin === 'teacher' ? '教师创建' : '学生创建',
+      originClass: g.origin === 'teacher' ? 'blue' : 'green',
+      visibility: ({ public: '公开组', campus: '校内可见', members: '成员可见' })[g.visibility] || '范围待设置',
+      demoLabel: '本地新建',
+      title: g.title,
+      desc: g.description,
+      tags: [g.category || '学习交流'],
+      metas: ['本地演示小组', '实际成员数据待接入'],
+      detailItem: null,
+      detailLabel: '查看详情',
+      joinLabel: ({ open: '加入小组', apply: '申请加入', invite: '邀请加入' })[g.joinMode] || '查看小组',
+      joinMode: g.joinMode === 'apply' ? '申请' : '',
+      keywords: `${g.title} ${g.description} ${g.category || ''}`,
+      isLocal: true,
+    })),
+  ]
+  /**
+   * 后端优先；后端不可达时退回静态示例数据。
+   */
+  if (groupListError.value) return [...local, ...forumGroups.map((g) => ({ ...g, isLocal: false }))]
+  return mergeByTitle(
+    backendGroups.value.map((g) => mapForumGroup(g)),
+    local,
+  )
+})
 
 const visibleGroups = computed(() => {
   const q = groupQuery.value.trim().toLowerCase()
@@ -44,21 +73,30 @@ const visibleGroups = computed(() => {
   })
 })
 
-const allPosts = computed(() => [
-  ...demoStore.posts.map((p) => ({
-    id: `local-${p.title}`,
-    icon: 'i-message',
-    title: p.title,
-    desc: p.content,
-    group: ({ embedded: '嵌入式实践学习小组', programming: '编程基础共学小组', project: '项目实践交流' })[p.group] || '学习小组',
-    kind: ({ question: '问题求助', discussion: '普通讨论', resource: '资源推荐', activity: '活动信息' })[p.kind] || '普通讨论',
-    status: '新建',
-    statusClass: 'amber',
-    keywords: `${p.title} ${p.content}`,
-    isLocal: true,
-  })),
-  ...forumPostsSeed,
-])
+const allPosts = computed(() => {
+  const local = [
+    ...demoStore.posts.map((p) => ({
+      id: `local-${p.title}`,
+      icon: 'i-message',
+      title: p.title,
+      desc: p.content,
+      group: ({ embedded: '嵌入式实践学习小组', programming: '编程基础共学小组', project: '项目实践交流' })[p.group] || '学习小组',
+      kind: ({ question: '问题求助', discussion: '普通讨论', resource: '资源推荐', activity: '活动信息' })[p.kind] || '普通讨论',
+      status: '新建',
+      statusClass: 'amber',
+      keywords: `${p.title} ${p.content}`,
+      isLocal: true,
+    })),
+  ]
+  /**
+   * 后端优先；后端不可达时退回静态示例数据。
+   */
+  if (postListError.value) return [...local, ...forumPostsSeed]
+  return mergeByTitle(
+    backendPosts.value.map((p) => mapForumPost(p)),
+    local,
+  )
+})
 
 const visiblePosts = computed(() => {
   const q = postQuery.value.trim().toLowerCase()
@@ -112,6 +150,15 @@ function openCreatePost(event) {
     <div class="page-callout">
       <AppIcon name="i-info" />
       <div>原型演示数据。真实平台中的公开、校内可见和成员可见内容必须经过权限校验；小组创建者不能因此获得全站管理权限。</div>
+    </div>
+
+    <!-- 后端不可达时退回静态示例数据 —— 必须说清楚，否则用户以为看到的是真实数据 -->
+    <div v-if="groupListError || postListError" class="page-callout">
+      <AppIcon name="i-info" />
+      <div>
+        当前展示的是<strong>内置示例内容</strong> —— 后端未连接，读取失败：{{ groupListError || postListError }}。
+        启动本机后端后，本页会自动改为显示数据库中的真实内容。
+      </div>
     </div>
 
     <div class="page-toolbar">
@@ -244,3 +291,4 @@ function openCreatePost(event) {
     </div>
   </section>
 </template>
+

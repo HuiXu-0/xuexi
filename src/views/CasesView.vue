@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { onMounted, ref, computed, watch } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import EmptyState from '../components/EmptyState.vue'
 import RelatedBlock from '../components/RelatedBlock.vue'
@@ -16,6 +16,8 @@ import {
   confirmAuthorization,
   revokeAuthorization,
 } from '../stores/caseAuth.js'
+import { useApiList } from '../composables/useApiList.js'
+import { mapResourceCard, mergeByTitle } from '../services/resourceCard.js'
 
 /** 分项公开状态的可选项 */
 const sectionOptions = [
@@ -30,26 +32,57 @@ const query = ref('')
 const categoryLabels = { hardware: '智能硬件', ai: '人工智能', software: '软件项目', other: '其他' }
 const visibilityLabels = { personal: '仅自己可见', campus: '校内展示', public: '公开展示' }
 
-const allCases = computed(() => [
-  ...demoStore.cases.map((c) => ({
-    id: `local-${c.title}`,
-    category: c.category || 'other',
-    badges: [
-      ['green', categoryLabels[c.category] || '其他'],
-      [null, visibilityLabels[c.visibility] || '范围待确认'],
-    ],
-    demoLabel: '本地新建',
-    title: c.title,
-    desc: c.summary,
-    tags: ['实践成果', '作者授权需确认'],
-    metas: ['贡献者：待核验', '附件默认不公开'],
-    detailItem: null,
-    footBadge: ['amber', '待确认'],
-    keywords: `${c.title} ${c.summary} ${c.details || ''}`,
-    isLocal: true,
-  })),
-  ...cases,
-])
+/**
+ * 从后端读列表。
+ *
+ * 后端不可达（静态站点访问不到本机 8000 端口）时退回前端自带的静态数据，
+ * 并在界面上说明「当前展示的是内置示例内容」——
+ * 不能让用户以为看到的是真实数据。
+ */
+const {
+  items: backendItems,
+  error: listError,
+  loading: listLoading,
+  load: loadList,
+} = useApiList('/api/resources?resource_type=project_case&scope=published', { fallback: cases })
+
+onMounted(loadList)
+
+const allCases = computed(() => {
+  const local = [
+    ...demoStore.cases.map((c) => ({
+      id: `local-${c.title}`,
+      category: c.category || 'other',
+      badges: [
+        ['green', categoryLabels[c.category] || '其他'],
+        [null, visibilityLabels[c.visibility] || '范围待确认'],
+      ],
+      demoLabel: '本地新建',
+      title: c.title,
+      desc: c.summary,
+      tags: ['实践成果', '作者授权需确认'],
+      metas: ['贡献者：待核验', '附件默认不公开'],
+      detailItem: null,
+      footBadge: ['amber', '待确认'],
+      keywords: `${c.title} ${c.summary} ${c.details || ''}`,
+      isLocal: true,
+    })),
+  ]
+  /**
+   * 后端优先。
+   *
+   * - 后端可达 → 显示后端内容 + 本地新建（按标题去重）
+   * - 后端不可达 → 退回静态示例数据，并在界面上标注
+   *
+   * 静态数据本身已经由种子导入数据库，所以后端可达时**不能再拼一遍** ——
+   * 那会让同一条内容出现两次。
+   */
+  if (listError.value) return [...local, ...cases]
+  return mergeByTitle(
+    backendItems.value.map((card) => mapResourceCard(card, 'case')),
+    local,
+  )
+})
 
 const visible = computed(() => {
   const q = query.value.trim().toLowerCase()
@@ -146,6 +179,15 @@ function onRevokeAuth() {
     <div class="page-callout">
       <AppIcon name="i-shield" />
       <div>作者可分别控制封面、演示视频、原理说明、附件、源码链接和成员信息的展示范围。演示内容不代表真实获奖或官方背书。</div>
+    </div>
+
+    <!-- 后端不可达时退回静态示例数据 —— 必须说清楚，否则用户以为看到的是真实数据 -->
+    <div v-if="listError" class="page-callout">
+      <AppIcon name="i-info" />
+      <div>
+        当前展示的是<strong>内置示例内容</strong> —— 后端未连接，读取失败：{{ listError }}。
+        启动本机后端后，本页会自动改为显示数据库中的真实内容。
+      </div>
     </div>
 
     <div class="page-toolbar">
@@ -329,3 +371,4 @@ function onRevokeAuth() {
     </div>
   </section>
 </template>
+

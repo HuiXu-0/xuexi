@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { onMounted, ref, computed } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import EmptyState from '../components/EmptyState.vue'
 import {
@@ -13,28 +13,61 @@ import { demoStore } from '../stores/demo.js'
 import { showToast } from '../composables/useToast.js'
 import { openCreateForm } from '../composables/useModal.js'
 import { createSchemas } from '../data/createSchemas.js'
+import { useApiList } from '../composables/useApiList.js'
+import { mapResourceCard, mergeByTitle } from '../services/resourceCard.js'
 
 const category = ref('all')
 const status = ref('all')
 const year = ref('2026')
 const query = ref('')
 
-const allItems = computed(() => [
-  ...demoStore.competitions.map((c) => ({
-    id: `local-${c.title}`,
-    icon: 'i-calendar',
-    category: 'all',
-    status: 'verify',
-    statusLabel: '待核实',
-    statusClass: 'amber',
-    title: c.title,
-    desc: c.description || '提交者提供的竞赛线索，等待核实。',
-    meta: `来源：${c.host || '待补充'} · 官方链接：待核实 · 最后核实时间：待记录`,
-    keywords: `${c.title} ${c.host || ''} ${c.description || ''}`,
-    isLocal: true,
-  })),
-  ...competitionTimeline,
-])
+/**
+ * 从后端读列表。
+ *
+ * 后端不可达（静态站点访问不到本机 8000 端口）时退回前端自带的静态数据，
+ * 并在界面上说明「当前展示的是内置示例内容」——
+ * 不能让用户以为看到的是真实数据。
+ */
+const {
+  items: backendItems,
+  error: listError,
+  loading: listLoading,
+  load: loadList,
+} = useApiList('/api/resources?resource_type=competition&scope=published', { fallback: competitionTimeline })
+
+onMounted(loadList)
+
+const allItems = computed(() => {
+  const local = [
+    ...demoStore.competitions.map((c) => ({
+      id: `local-${c.title}`,
+      icon: 'i-calendar',
+      category: 'all',
+      status: 'verify',
+      statusLabel: '待核实',
+      statusClass: 'amber',
+      title: c.title,
+      desc: c.description || '提交者提供的竞赛线索，等待核实。',
+      meta: `来源：${c.host || '待补充'} · 官方链接：待核实 · 最后核实时间：待记录`,
+      keywords: `${c.title} ${c.host || ''} ${c.description || ''}`,
+      isLocal: true,
+    })),
+  ]
+  /**
+   * 后端优先。
+   *
+   * - 后端可达 → 显示后端内容 + 本地新建（按标题去重）
+   * - 后端不可达 → 退回静态示例数据，并在界面上标注
+   *
+   * 静态数据本身已经由种子导入数据库，所以后端可达时**不能再拼一遍** ——
+   * 那会让同一条内容出现两次。
+   */
+  if (listError.value) return [...local, ...competitionTimeline]
+  return mergeByTitle(
+    backendItems.value.map((card) => mapResourceCard(card, 'competition')),
+    local,
+  )
+})
 
 const visible = computed(() => {
   const q = query.value.trim().toLowerCase()
@@ -88,6 +121,15 @@ function onYearChange() {
     <div class="page-callout">
       <AppIcon name="i-info" />
       <div>本页为产品结构演示，不包含已核实的当年赛事日程。真实竞赛条目应记录官方来源、最后核实时间，并区分正式日期、预计日期和往届参考。</div>
+    </div>
+
+    <!-- 后端不可达时退回静态示例数据 —— 必须说清楚，否则用户以为看到的是真实数据 -->
+    <div v-if="listError" class="page-callout">
+      <AppIcon name="i-info" />
+      <div>
+        当前展示的是<strong>内置示例内容</strong> —— 后端未连接，读取失败：{{ listError }}。
+        启动本机后端后，本页会自动改为显示数据库中的真实内容。
+      </div>
     </div>
 
     <div class="page-toolbar">
@@ -189,3 +231,4 @@ function onYearChange() {
     </div>
   </section>
 </template>
+

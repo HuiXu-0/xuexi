@@ -15,7 +15,16 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api.v1 import admin, auth, learning, llm_providers, moderation, resources, search
+from app.api.v1 import (
+    admin,
+    auth,
+    forum,
+    learning,
+    llm_providers,
+    moderation,
+    resources,
+    search,
+)
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.logging import setup_logging
@@ -68,6 +77,7 @@ app.add_middleware(
 # ── 路由 ──
 app.include_router(auth.router)
 app.include_router(resources.router)
+app.include_router(forum.router)
 app.include_router(search.router)
 app.include_router(moderation.router)
 app.include_router(learning.router)

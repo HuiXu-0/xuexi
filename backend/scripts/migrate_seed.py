@@ -89,11 +89,22 @@ from app.models.resources import (  # noqa: E402
     ForumPost,
     Resource,
     ResourceCompetition,
+    ResourceExternal,
+    ResourceOfficialNotice,
+    ResourceProjectCase,
     ResourceNote,
     ResourceTag,
     Tag,
 )
-from app.models.users import Permission, Role, RolePermission, User, UserRole  # noqa: E402
+from app.models.users import (  # noqa: E402
+    Permission,
+    Role,
+    RolePermission,
+    ScopeGrant,
+    User,
+    UserCapability,
+    UserRole,
+)
 from app.services.auth_service import hash_password  # noqa: E402
 
 # ══════════════════════════════════════════════════════════════
@@ -139,6 +150,43 @@ ROLE_PERMISSIONS = {
     "role_admin": [p[0] for p in PERMISSIONS],
 }
 
+# 一次运行内的资源去重集合：(resource_type, title)
+def _date_certainty(status: str | None, label: str | None = None) -> str:
+    """从演示数据的 status 推断日期确定性。
+
+    两路数据的 status 写法不同：
+      - pages.competitionTimeline 用英文 slug（verify / history），中文在 statusLabel
+      - content.homeCompetitions 直接用中文（信息待核实 / 往届参考）
+
+    演示数据里竞赛的日期写的是「日期待官方核实」—— 对应的确定性是
+    user_submitted_unverified，**不能当官方日期用**（设计书 §0.3）。
+    """
+    text = f"{status or ""} {label or ""}"
+    if status == "official":
+        return "official_confirmed"
+    if status == "history" or "往届" in text:
+        return "estimated_from_previous_year"
+    if status == "verify" or "待核实" in text or "待确认" in text:
+        return "user_submitted_unverified"
+    return "unknown"
+
+
+def _team_from_metas(metas: list | None) -> str | None:
+    """从展示用的 metas 里捞出团队信息。
+
+    演示数据的 metas 形如 [["i-users", "团队：需由作者确认"]]，
+    不是结构化字段，只能取第一条含「团队」的那条。
+    """
+    for item in metas or []:
+        if isinstance(item, (list, tuple)) and len(item) >= 2:
+            text = str(item[1])
+            if "团队" in text:
+                return text
+    return None
+
+
+_SEEN_RESOURCE_KEYS: set[tuple[str, str]] = set()
+
 DEMO_USERS = [
     ("u_student", "学生演示账号", "student@campus.test", "student", "role_student"),
     ("u_teacher", "教师演示账号", "teacher@campus.test", "teacher", "role_teacher"),
@@ -183,6 +231,33 @@ def seed_roles_and_users(db) -> None:
                 )
             )
             db.add(UserRole(user_id=uid, role_id=role_id, granted_at=datetime.now()))
+
+    # ── 教师账号的审核职责 ──
+    #
+    # 不种这个能力位的话：教师端「审核任务队列」永远是空的，
+    # 而且学生新建的内容永远是 draft —— 没有任何人能把它流转到 published。
+    # 审核职责必须带 scope_grant（设计书 §12）：没有范围的审核职责
+    # 等于全站审核，那不是授权而是管理员。
+    sg = db.get(ScopeGrant, "sg_reviewer_default")
+    if sg is None:
+        sg = ScopeGrant(
+            id="sg_reviewer_default",
+            label="笔记/外部资源/案例/竞赛审核范围",
+            resource_types="platform_note,external_resource,project_case,competition",
+        )
+        db.add(sg)
+        db.flush()
+    if db.get(UserCapability, "cap_seed_teacher_reviewer") is None:
+        db.add(
+            UserCapability(
+                id="cap_seed_teacher_reviewer",
+                user_id="u_teacher",
+                code="reviewer",
+                scope_grant_id=sg.id,
+                granted_by="u_admin",
+                granted_at=datetime.now(),
+            )
+        )
     db.commit()
 
 
@@ -275,7 +350,22 @@ def seed_content(db) -> None:
         recommended: bool = False,
         featured: bool = False,
         visibility: str = "campus",
+        extra: dict | None = None,
     ) -> Resource:
+        # 去重：同一类型下同标题只留一条。
+        #
+        # 早前 notes/resources/cases 走 pages.*，而 homeDiscover/homeCompetitions
+        # 走 content.* —— 两路数据里有 5 组同标题内容，库里于是出现重复卡片。
+        # 这里按 (类型, 标题) 去重，保留先出现的那条。
+        dedup_key = (rtype, (title or "").strip())
+        if dedup_key in _SEEN_RESOURCE_KEYS:
+            return None
+        _SEEN_RESOURCE_KEYS.add(dedup_key)
+        existing = db.query(Resource.id).filter(
+            Resource.resource_type == rtype, Resource.title == title
+        ).first()
+        if existing is not None:
+            return None
         dt = _parse_date(updated_at)
         search_text = f"{title} {summary} {' '.join(tags)}"
         resource = Resource(
@@ -298,6 +388,58 @@ def seed_content(db) -> None:
             created_at=dt or datetime.now(),
         )
         db.add(resource)
+
+        # ── 扩展表：按类型建行 ──
+        #
+        # 早前种子只建 resources 主表，扩展表一行都没有 ——
+        # 于是竞赛的「主办方 / 日期确定性」、案例的「授权状态」
+        # 在库里根本不存在，卡片上永远不显示。
+        extra = extra or {}
+        if rtype == "platform_note":
+            db.add(ResourceNote(resource_id=resource.id, body=desc))
+        elif rtype == "external_resource":
+            db.add(
+                ResourceExternal(
+                    resource_id=resource.id,
+                    url=extra.get("url"),
+                    source_platform=extra.get("source_platform"),
+                    link_status="unknown",
+                )
+            )
+        elif rtype == "competition":
+            db.add(
+                ResourceCompetition(
+                    resource_id=resource.id,
+                    organizer=extra.get("organizer"),
+                    official_url=extra.get("official_url"),
+                    registration_start=extra.get("registration_start"),
+                    registration_end=extra.get("registration_end"),
+                    date_certainty=extra.get("date_certainty", "unknown"),
+                    categories=extra.get("categories"),
+                )
+            )
+        elif rtype == "project_case":
+            db.add(
+                ResourceProjectCase(
+                    resource_id=resource.id,
+                    project_goal=extra.get("project_goal") or desc,
+                    implementation_summary=extra.get("implementation_summary") or desc,
+                    authorization_state=extra.get("authorization_state", "pending"),
+                    team_members=extra.get("team_members"),
+                )
+            )
+        elif rtype == "official_notice":
+            db.add(
+                ResourceOfficialNotice(
+                    resource_id=resource.id,
+                    publisher_org=extra.get("publisher_org"),
+                    effective_at=dt,
+                    expires_at=extra.get("expires_at"),
+                    importance=extra.get("importance", "normal"),
+                    pinned=extra.get("pinned", False),
+                    body=desc,
+                )
+            )
         for tag_name in tags:
             key = ("tech", tag_name)
             if key in tag_ids:
@@ -317,6 +459,11 @@ def seed_content(db) -> None:
             updated_at=notice.get("publishedAt"),
             quality=0.95,
             featured=True,
+            extra={
+                "publisher_org": "教务处",
+                "importance": "normal",
+                "pinned": True,
+            },
         )
 
     # ── 学习笔记 ──
@@ -359,6 +506,13 @@ def seed_content(db) -> None:
             author_id="u_student",
             updated_at="2026-11-03",
             quality=0.7,
+            extra={
+                "project_goal": case.get("desc"),
+                "implementation_summary": case.get("desc"),
+                # 演示数据里案例的团队与授权都还没确认（§5.6）
+                "authorization_state": "pending",
+                "team_members": _team_from_metas(case.get("metas")),
+            },
         )
 
     # ── 竞赛 ──
@@ -373,6 +527,11 @@ def seed_content(db) -> None:
             author_id="u_admin",
             updated_at="2026-10-18",
             quality=0.9,
+            extra={
+                "organizer": comp.get("sourceNote"),
+                "date_certainty": _date_certainty(comp.get("status"), comp.get("statusLabel")),
+                "categories": comp.get("category"),
+            },
         )
 
     # ── 首页竞赛与发现（内容模块）──
@@ -387,6 +546,11 @@ def seed_content(db) -> None:
             author_id="u_admin",
             updated_at="2026-10-20",
             quality=0.85,
+            extra={
+                # 演示数据里没有主办方字段 —— 留空，别拿 sourceNote 冒充
+                "date_certainty": _date_certainty(comp.get("status"), comp.get("statusLabel")),
+                "categories": comp.get("category"),
+            },
         )
     for disc in content.homeDiscover:
         rtype = {
@@ -404,6 +568,14 @@ def seed_content(db) -> None:
             author_id="u_student",
             updated_at="2026-11-02",
             quality=0.7,
+            extra=(
+                {
+                    "project_goal": disc.get("desc"),
+                    "authorization_state": "pending",
+                }
+                if rtype == "project_case"
+                else {}
+            ),
         )
 
     db.flush()
@@ -513,6 +685,11 @@ def seed_content(db) -> None:
         ),
     ]
     for rid, name, rtype, scope, severity, body in rules:
+        # 幂等：规则表不在 clear_content 的清理范围内，
+        # 早前这里无条件 insert → 种子脚本**只能跑一次**，
+        # 第二次就撞主键（Duplicate entry 'mr_required'）整个迁移失败。
+        if db.get(ModerationRule, rid) is not None:
+            continue
         db.add(
             ModerationRule(
                 id=rid,

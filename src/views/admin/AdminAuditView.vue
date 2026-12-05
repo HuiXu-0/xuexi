@@ -19,7 +19,9 @@ function inferAuditType(action = '') {
   if (action.startsWith('account.')) return 'account'
   if (action.startsWith('moderation.')) return 'content'
   if (action.startsWith('rule.')) return 'rule'
-  if (action.startsWith('llm_provider.')) return 'config'
+  // 后端已统一用点号（llm_provider.upsert）；下划线形式是历史数据，
+  // 兼容一下，别让旧记录归不进类
+  if (action.startsWith('llm_provider.') || action.startsWith('llm_provider_')) return 'config'
   if (action.startsWith('agent.')) return 'agent'
   if (action.startsWith('notice.')) return 'publish'
   if (action.startsWith('feedback.')) return 'feedback'

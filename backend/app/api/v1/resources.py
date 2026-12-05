@@ -5,10 +5,12 @@
 
 from __future__ import annotations
 
+from datetime import date, datetime
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+from pydantic_core import PydanticCustomError
 
 from app.api.deps import CurrentUser, DbSession, RequiredUser
 from app.core.errors import PermissionDenied
@@ -17,8 +19,45 @@ from app.services.permission_service import SCOPE_PUBLISHED
 
 router = APIRouter(prefix="/api/resources", tags=["resources"])
 
+# ── 受控词表（设计书 §2.5）─────────────────────────────
+# 使用许可：可见范围与许可必须分别存储（§2.5「可见范围与使用许可分离」）。
+USAGE_LICENSES = (
+    "all_rights_reserved",
+    "view_only",
+    "allow_share_with_attribution",
+    "allow_derivatives",
+    "custom",
+)
+
+# 内容类型 → 各自的扩展表
+RESOURCE_TYPES = (
+    "platform_note",
+    "external_resource",
+    "competition",
+    "project_case",
+    "official_notice",
+)
+
+# 竞赛日期确定性（设计书 §0.3：必须区分正式日期 / 预计日期 / 往届参考）
+DATE_CERTAINTIES = (
+    "official_confirmed",
+    "estimated_from_previous_year",
+    "user_submitted_unverified",
+    "unknown",
+)
+
+# 案例授权状态
+AUTHORIZATION_STATES = ("pending", "confirmed", "partial", "rejected")
+
 
 class ResourceCreate(BaseModel):
+    """创建资源。
+
+    **字段按内容类型分组** —— 不同类型落在不同的扩展表里，
+    早前所有类型共用一套字段，导致竞赛的「主办方」、案例的「授权状态」
+    这些字段**在数据库层面根本无处可存**（扩展表的行从来没被创建过）。
+    """
+
     resource_type: str
     title: str = Field(min_length=1, max_length=255)
     summary: str = ""
@@ -26,11 +65,79 @@ class ResourceCreate(BaseModel):
     visibility: str = "campus"
     license_code: str = "all_rights_reserved"
     difficulty: str | None = None
+    category_id: str | None = None
     tags: list[str] = Field(default_factory=list)
     source_type: str = "student"
     source_note: str | None = None
     url: str | None = None
     source_platform: str | None = None
+
+    # ── 竞赛（resource_competitions）──
+    organizer: str | None = None
+    official_url: str | None = None
+    registration_start: date | None = None
+    registration_end: date | None = None
+    date_certainty: str = "unknown"
+
+    # ── 案例（resource_project_cases）──
+    project_goal: str | None = None
+    implementation_summary: str | None = None
+    authorization_state: str = "pending"
+    team_members: str | None = None
+
+    # ── 官方通知（resource_official_notices）──
+    publisher_org: str | None = None
+    effective_at: datetime | None = None
+    expires_at: datetime | None = None
+    importance: str = "normal"
+    pinned: bool = False
+
+    @field_validator("resource_type")
+    @classmethod
+    def _check_type(cls, v: str) -> str:
+        if v not in RESOURCE_TYPES:
+            raise PydanticCustomError(
+                "invalid_resource_type",
+                "内容类型必须是：" + "、".join(RESOURCE_TYPES),
+            )
+        return v
+
+    @field_validator("license_code")
+    @classmethod
+    def _check_license(cls, v: str) -> str:
+        """使用许可必须来自受控词表。
+
+        早前这里是自由文本，而数据库列是 `varchar(32)` 且 MySQL 开着严格模式 ——
+        笔记表单的许可 placeholder 是「例如：仅供学习参考，未经许可不得转载」，
+        用户很容易填超 32 字符 → **整个创建失败 → 回退本地 → 用户以为提交成功，
+        其实数据库里什么都没有**。
+        """
+        if v not in USAGE_LICENSES:
+            raise PydanticCustomError(
+                "invalid_license_code",
+                "使用许可必须是：" + "、".join(USAGE_LICENSES),
+            )
+        return v
+
+    @field_validator("date_certainty")
+    @classmethod
+    def _check_date_certainty(cls, v: str) -> str:
+        if v not in DATE_CERTAINTIES:
+            raise PydanticCustomError(
+                "invalid_date_certainty",
+                "日期确定性必须是：" + "、".join(DATE_CERTAINTIES),
+            )
+        return v
+
+    @field_validator("authorization_state")
+    @classmethod
+    def _check_authorization(cls, v: str) -> str:
+        if v not in AUTHORIZATION_STATES:
+            raise PydanticCustomError(
+                "invalid_authorization_state",
+                "授权状态必须是：" + "、".join(AUTHORIZATION_STATES),
+            )
+        return v
 
 
 @router.get("")
@@ -89,8 +196,11 @@ def create_resource(
 
     from app.models.resources import (
         Resource,
+        ResourceCompetition,
         ResourceExternal,
         ResourceNote,
+        ResourceOfficialNotice,
+        ResourceProjectCase,
         ResourceTag,
         Tag,
     )
@@ -111,8 +221,10 @@ def create_resource(
         visibility=payload.visibility,
         license_code=payload.license_code,
         difficulty=payload.difficulty,
+        category_id=payload.category_id,
         source_type=payload.source_type,
         source_note=payload.source_note,
+        source_url=payload.url,
         version=1,
         ft_search_text=f"{payload.title} {payload.summary} {' '.join(payload.tags)}",
         created_at=__import__("datetime").datetime.now(),
@@ -120,16 +232,62 @@ def create_resource(
     )
     db.add(resource)
 
-    if payload.body:
+    # ── 扩展表：按内容类型分派 ──
+    #
+    # 早前这里是「payload 里有 body 就建笔记表、有 url 就建外链表」，
+    # 完全不看 resource_type。后果是：
+    #   - resource_competitions / resource_project_cases /
+    #     resource_official_notices **三张表从来没有过任何一行**
+    #   - 竞赛的「主办方」「日期确定性」、案例的「授权状态」
+    #     在数据库层面根本不存在，卡片上永远不显示
+    #   - 竞赛的 url 被塞进外链表、案例的 body 被塞进笔记表 —— 串表了
+    if payload.resource_type == "platform_note":
         db.add(ResourceNote(resource_id=resource.id, body=payload.body))
 
-    if payload.url:
+    elif payload.resource_type == "external_resource":
         db.add(
             ResourceExternal(
                 resource_id=resource.id,
                 url=payload.url,
                 source_platform=payload.source_platform or payload.source_note or "外部站点",
                 link_status="unknown",
+            )
+        )
+
+    elif payload.resource_type == "competition":
+        db.add(
+            ResourceCompetition(
+                resource_id=resource.id,
+                organizer=payload.organizer,
+                official_url=payload.official_url or payload.url,
+                registration_start=payload.registration_start,
+                registration_end=payload.registration_end,
+                date_certainty=payload.date_certainty,
+                categories=payload.category_id,
+            )
+        )
+
+    elif payload.resource_type == "project_case":
+        db.add(
+            ResourceProjectCase(
+                resource_id=resource.id,
+                project_goal=payload.project_goal,
+                implementation_summary=payload.implementation_summary or payload.body,
+                authorization_state=payload.authorization_state,
+                team_members=payload.team_members,
+            )
+        )
+
+    elif payload.resource_type == "official_notice":
+        db.add(
+            ResourceOfficialNotice(
+                resource_id=resource.id,
+                publisher_org=payload.publisher_org,
+                effective_at=payload.effective_at,
+                expires_at=payload.expires_at,
+                importance=payload.importance,
+                pinned=payload.pinned,
+                body=payload.body,
             )
         )
 

@@ -76,7 +76,7 @@ def test_me_returns_identity(client, seeded):
 def test_create_resource_requires_login(client, seeded):
     r = client.post(
         "/api/resources",
-        json={"resource_type": "note", "title": "未登录提交的笔记"},
+        json={"resource_type": "platform_note", "title": "未登录提交的笔记"},
     )
     assert r.status_code == 401
 
@@ -90,7 +90,7 @@ def test_create_resource_enters_draft(client, seeded):
         "/api/resources",
         headers=auth_header(token),
         json={
-            "resource_type": "note",
+            "resource_type": "platform_note",
             "title": "线性代数复习笔记",
             "summary": "特征值与特征向量",
             "body": "正文内容",

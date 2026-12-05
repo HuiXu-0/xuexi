@@ -113,22 +113,31 @@ for (const call of frontendCalls) {
 note(`前端共调用 ${checked} 个后端路径`)
 
 /* ── 4. 列表页必须读后端 ───────────────────────────── */
+/*
+ * 每个列表页该读哪个接口是**按内容类型定的**，不能一刀切：
+ *   - 笔记 / 外部资源 / 案例 / 竞赛 → 都是 resources 表 → GET /api/resources
+ *   - 论坛                          → 是 forum_posts 表 → GET /api/forum/posts
+ * 早前这里对五个页面一律要求 `/api/resources` —— 论坛页照做就是拿
+ * 资源接口冒充帖子接口，列表里显示的全是学习资源而不是帖子。
+ */
 const LIST_VIEWS = [
-  ['src/views/NotesView.vue', '学习笔记'],
-  ['src/views/ResourcesView.vue', '外部资源'],
-  ['src/views/CasesView.vue', '实践案例'],
-  ['src/views/CompetitionsView.vue', '竞赛'],
-  ['src/views/ForumView.vue', '论坛'],
+  ['src/views/NotesView.vue', '学习笔记', /\/api\/resources/],
+  ['src/views/ResourcesView.vue', '外部资源', /\/api\/resources/],
+  ['src/views/CasesView.vue', '实践案例', /\/api\/resources/],
+  ['src/views/CompetitionsView.vue', '竞赛', /\/api\/resources/],
+  ['src/views/ForumView.vue', '论坛', /\/api\/forum\//],
 ]
-for (const [file, label] of LIST_VIEWS) {
+for (const [file, label, apiPattern] of LIST_VIEWS) {
   const full = path.join(root, file)
   if (!fs.existsSync(full)) {
     fail(`${file} 不存在（路径变了？）`)
     continue
   }
   const text = fs.readFileSync(full, 'utf8')
-  if (!/\/api\/resources/.test(text)) {
-    fail(`${label}列表页（${file}）从不调用 GET /api/resources —— 后端写入的数据读不回来`)
+  if (!apiPattern.test(text)) {
+    fail(
+      `${label}列表页（${file}）从不调用后端列表接口 ${apiPattern} —— 后端写入的数据读不回来`,
+    )
   }
   if (!/onMounted/.test(text)) {
     fail(`${label}列表页（${file}）没有 onMounted —— 即使调了接口也不会在进入页面时拉取`)

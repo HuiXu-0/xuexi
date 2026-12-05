@@ -1,0 +1,225 @@
+/**
+ * 后端资源卡片 → 前端展示形状。
+ *
+ * ## 为什么要有这一层
+ *
+ * 后端返回的是「一张卡片该有的全部字段」（设计书 §4.3），前端每个列表页
+ * 又有自己的展示形状（分类徽标、metas 行、角标……）。
+ * 这个模块是两者之间唯一的翻译层 —— 页面只管把自己的形状交进来。
+ *
+ * ## 兜底原则
+ *
+ * 后端字段缺失时**不能显示空白**，要显示「待核实 / 待补充」——
+ * 设计书 §4.3 的要求是「尽可能展示……以及可访问的详情入口」，
+ * 而不是展示一个空格子。
+ */
+
+const VISIBILITY_LABELS = {
+  private: '仅自己可见',
+  campus: '校内可见',
+  members: '成员可见',
+  public: '公开',
+}
+
+const LICENSE_LABELS = {
+  all_rights_reserved: '保留所有权利',
+  view_only: '仅供查看',
+  allow_share_with_attribution: '可署名分享',
+  allow_derivatives: '允许改编',
+  custom: '自定义',
+}
+
+const DATE_CERTAINTY_LABELS = {
+  official_confirmed: '官方已确认',
+  estimated_from_previous_year: '往届参考',
+  user_submitted_unverified: '用户提交 · 待核实',
+  unknown: '待核实',
+}
+
+const AUTHORIZATION_LABELS = {
+  pending: '待作者确认',
+  confirmed: '已确认授权',
+  partial: '部分授权',
+  rejected: '未获授权',
+}
+
+const CATEGORY_LABELS = {
+  programming: '编程基础',
+  ai: '人工智能',
+  hardware: '嵌入式与硬件',
+  math: '数学基础',
+  competition: '竞赛资源',
+  other: '其他',
+}
+
+const STATUS_CLASS = {
+  official_confirmed: 'green',
+  estimated_from_previous_year: 'amber',
+  user_submitted_unverified: 'amber',
+  unknown: 'amber',
+}
+
+function visibilityLabel(code) {
+  return VISIBILITY_LABELS[code] || '范围待设置'
+}
+
+function licenseLabel(code) {
+  return LICENSE_LABELS[code] || '使用许可待确认'
+}
+
+/** 把后端卡片翻成通用形状，页面再按自己的 kind 取用 */
+export function mapResourceCard(card, kind = 'resource') {
+  const title = card?.title || '未命名条目'
+  const desc = card?.summary || '尚未填写简介。'
+  const tags = Array.isArray(card?.tags) ? card.tags : []
+  const author = card?.author_id || '待补充'
+  const source = card?.source_note || '待补充'
+  const category = card?.category_id || 'other'
+  const updated = (card?.updated_at || '').slice(0, 10) || '待核实'
+
+  const base = {
+    id: card?.resource_id || `unknown-${title}`,
+    resourceId: card?.resource_id || '',
+    title,
+    desc,
+    tags,
+    keywords: `${title} ${desc} ${tags.join(' ')} ${source}`.trim(),
+    detailItem: card?.access_url ? { label: '查看详情', to: card.access_url } : null,
+  }
+
+  if (kind === 'note') {
+    return {
+      ...base,
+      category,
+      badges: [['blue', '学习笔记'], [null, visibilityLabel(card?.visibility)]],
+      demoLabel: null,
+      metas: [`作者：${author}`, `来源：${source}`, `最近更新：${updated}`],
+    }
+  }
+
+  if (kind === 'case') {
+    return {
+      ...base,
+      category,
+      badges: [
+        ['green', CATEGORY_LABELS[category] || '其他'],
+        [null, visibilityLabel(card?.visibility)],
+      ],
+      demoLabel: null,
+      metas: [
+        `贡献者：${author}`,
+        `授权状态：${AUTHORIZATION_LABELS[card?.authorization_state] || '待确认'}`,
+        '附件默认不公开',
+      ],
+      footBadge: ['amber', AUTHORIZATION_LABELS[card?.authorization_state] || '待确认'],
+    }
+  }
+
+  if (kind === 'competition') {
+    const certainty = card?.date_certainty || 'unknown'
+    return {
+      ...base,
+      icon: 'i-calendar',
+      category: category === 'other' ? 'all' : category,
+      status: certainty === 'official_confirmed' ? 'official' : 'verify',
+      statusLabel: DATE_CERTAINTY_LABELS[certainty] || '待核实',
+      statusClass: STATUS_CLASS[certainty] || 'amber',
+      meta: [
+        `主办方：${card?.organizer || '待录入'}`,
+        `报名：${(card?.registration_start || '待核实')} — ${card?.registration_end || '待核实'}`,
+        `最近更新：${updated}`,
+      ].join(' · '),
+      source: card?.organizer || '主办方官网（待录入）',
+    }
+  }
+
+  // 默认：外部资源
+  return {
+    ...base,
+    category,
+    badges: [
+      [null, CATEGORY_LABELS[category] || '其他'],
+      ['green', '外部资源入口'],
+    ],
+    demoLabel: null,
+    metas: [
+      `来源：${source}`,
+      card?.url ? `链接：${card.url}` : '来源链接：待录入',
+      `使用许可：${licenseLabel(card?.license_code)}`,
+    ],
+    footBadge: ['amber', `用户提交 · ${card?.last_verified_at ? '已核实' : '待核实'}`],
+  }
+}
+
+/** 帖子 → 论坛列表的展示形状 */
+const POST_KIND_LABELS = {
+  question: '问题求助',
+  discussion: '普通讨论',
+  resource: '资源推荐',
+  activity: '活动信息',
+}
+
+export function mapForumPost(post) {
+  const kind = post?.kind || 'discussion'
+  return {
+    id: post?.post_id || `unknown-${post?.title || ''}`,
+    postId: post?.post_id || '',
+    icon: 'i-message',
+    title: post?.title || '未命名帖子',
+    desc: post?.body || '（无正文）',
+    group: post?.group_id || '学习小组',
+    kind: POST_KIND_LABELS[kind] || '普通讨论',
+    status: '已发布',
+    statusClass: 'green',
+    author: post?.author_id || '待补充',
+    created: (post?.created_at || '').slice(0, 10) || '待核实',
+    keywords: `${post?.title || ''} ${post?.body || ''}`,
+  }
+}
+
+/**
+ * 合并后端内容与本地新建内容，按标题去重。
+ *
+ * 后端条目在前 —— 它们是「已落库的真实内容」，本地新建的在后。
+ * 早前列表页是把静态数组和本地新建直接拼在一起，结果同一条内容
+ * 出现两次（静态一份 + 后端一份）。
+ */
+export function mergeByTitle(backendItems = [], localItems = []) {
+  const titles = new Set(backendItems.map((b) => b.title))
+  return [...backendItems, ...localItems.filter((l) => !titles.has(l.title))]
+}
+
+/** 学习小组 → 论坛列表的展示形状 */
+const JOIN_LABELS = {
+  open: '加入小组',
+  approve: '申请加入',
+  course: '课程加入',
+  invite: '邀请加入',
+}
+
+export function mapForumGroup(group) {
+  const channels = Array.isArray(group?.channels) ? group.channels : []
+  const rules = Array.isArray(group?.rules) ? group.rules : []
+  const joinLabel = JOIN_LABELS[group?.join_policy] || '查看小组'
+  return {
+    id: group?.group_id || `unknown-${group?.name || ''}`,
+    groupId: group?.group_id || '',
+    origin: 'student',
+    originLabel: '学生创建',
+    originClass: 'green',
+    visibility: VISIBILITY_LABELS[group?.visibility] || '范围待设置',
+    demoLabel: null,
+    title: group?.name || '未命名小组',
+    desc: group?.description || '尚未填写简介。',
+    tags: channels.map((c) => c.label || c.key).filter(Boolean).slice(0, 3),
+    metas: [
+      `成员 ${group?.member_count ?? 0} 人`,
+      rules.length ? `组规 ${rules.length} 条` : '组规待补充',
+    ],
+    detailItem: group?.group_id || null,
+    detailLabel: '查看详情',
+    joinLabel,
+    joinMode: group?.join_policy === 'approve' ? '申请' : '',
+    keywords: `${group?.name || ''} ${group?.description || ''}`,
+  }
+}

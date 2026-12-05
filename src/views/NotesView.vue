@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { onMounted, ref, computed } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import EmptyState from '../components/EmptyState.vue'
 import RelatedBlock from '../components/RelatedBlock.vue'
@@ -8,6 +8,8 @@ import { demoStore, toggleSave } from '../stores/demo.js'
 import { showToast } from '../composables/useToast.js'
 import { openCreateForm } from '../composables/useModal.js'
 import { createSchemas } from '../data/createSchemas.js'
+import { useApiList } from '../composables/useApiList.js'
+import { mapResourceCard, mergeByTitle } from '../services/resourceCard.js'
 
 const category = ref('all')
 const query = ref('')
@@ -15,22 +17,53 @@ const query = ref('')
 const visibilityLabels = { personal: '仅自己可见', campus: '校内可见', public: '公开可见' }
 const categoryLabels = { programming: '编程基础', hardware: '硬件与嵌入式', practice: '项目复盘', ai: '人工智能', other: '其他' }
 
-const allNotes = computed(() => [
-  ...demoStore.notes.map((n) => ({
-    id: `local-${n.title}`,
-    category: n.category || 'other',
-    badges: [['blue', '学习笔记'], [null, visibilityLabels[n.visibility] || '范围待设置']],
-    demoLabel: '本地新建',
-    title: n.title,
-    desc: n.content,
-    tags: [categoryLabels[n.category] || '其他'],
-    metas: ['作者：当前演示用户', `来源：${n.source || '未填写'}`],
-    detailItem: null,
-    keywords: `${n.title} ${n.content} ${n.category || ''} ${n.source || ''}`,
-    isLocal: true,
-  })),
-  ...notes,
-])
+/**
+ * 从后端读列表。
+ *
+ * 后端不可达（静态站点访问不到本机 8000 端口）时退回前端自带的静态数据，
+ * 并在界面上说明「当前展示的是内置示例内容」——
+ * 不能让用户以为看到的是真实数据。
+ */
+const {
+  items: backendItems,
+  error: listError,
+  loading: listLoading,
+  load: loadList,
+} = useApiList('/api/resources?resource_type=platform_note&scope=published', { fallback: notes })
+
+onMounted(loadList)
+
+const allNotes = computed(() => {
+  const local = [
+    ...demoStore.notes.map((n) => ({
+      id: `local-${n.title}`,
+      category: n.category || 'other',
+      badges: [['blue', '学习笔记'], [null, visibilityLabels[n.visibility] || '范围待设置']],
+      demoLabel: '本地新建',
+      title: n.title,
+      desc: n.content,
+      tags: [categoryLabels[n.category] || '其他'],
+      metas: ['作者：当前演示用户', `来源：${n.source || '未填写'}`],
+      detailItem: null,
+      keywords: `${n.title} ${n.content} ${n.category || ''} ${n.source || ''}`,
+      isLocal: true,
+    })),
+  ]
+  /**
+   * 后端优先。
+   *
+   * - 后端可达 → 显示后端内容 + 本地新建（按标题去重）
+   * - 后端不可达 → 退回静态示例数据，并在界面上标注
+   *
+   * 静态数据本身已经由种子导入数据库，所以后端可达时**不能再拼一遍** ——
+   * 那会让同一条内容出现两次。
+   */
+  if (listError.value) return [...local, ...notes]
+  return mergeByTitle(
+    backendItems.value.map((card) => mapResourceCard(card, 'note')),
+    local,
+  )
+})
 
 const visible = computed(() => {
   const q = query.value.trim().toLowerCase()
@@ -78,6 +111,15 @@ function openCreateNote(event) {
     <div class="page-callout">
       <AppIcon name="i-info" />
       <div>发布内容时请注明引用来源，并选择明确的可见范围。原型中的笔记为演示内容；正式平台应显示作者、更新时间、引用来源和内容使用许可。</div>
+    </div>
+
+    <!-- 后端不可达时退回静态示例数据 —— 必须说清楚，否则用户以为看到的是真实数据 -->
+    <div v-if="listError" class="page-callout">
+      <AppIcon name="i-info" />
+      <div>
+        当前展示的是<strong>内置示例内容</strong> —— 后端未连接，读取失败：{{ listError }}。
+        启动本机后端后，本页会自动改为显示数据库中的真实内容。
+      </div>
     </div>
 
     <div class="page-toolbar">
@@ -146,3 +188,4 @@ function openCreateNote(event) {
     </div>
   </section>
 </template>
+
