@@ -56,6 +56,34 @@ export const visibilityScopes = {
 
 export const visibilityOrder = ['private', 'campus', 'members', 'public']
 
+/**
+ * 使用许可的受控词表（设计书 §2.5 `usage_license`）。
+ *
+ * **必须与后端的 `USAGE_LICENSES` 一一对应**
+ * （`backend/app/api/v1/resources.py`）。
+ *
+ * 这个词表存在的理由：许可列是 `varchar(32)` 且 MySQL 开着严格模式，
+ * 而早前的表单给的是自由文本输入框（placeholder 写着
+ * 「例如：仅供学习参考，未经许可不得转载」）——
+ * 用户很容易填超 32 字符或填出词表外的值，
+ * 结果是**整条创建直接失败**，而前端会回退到本地演示数据，
+ * 用户以为提交成功了、其实数据库里什么都没有。
+ *
+ * 可见范围与许可是两个独立维度（设计书 §2.5）：
+ * `public + all_rights_reserved` 是合法组合 —— 公开查看，但保留其他权利。
+ */
+export const usageLicenses = [
+  { code: 'all_rights_reserved', label: '保留所有权利', desc: '公开可看，但不授予转载、改编等权利。' },
+  { code: 'view_only', label: '仅供查看', desc: '仅允许阅读，不允许转载或改编。' },
+  { code: 'allow_share_with_attribution', label: '可署名分享', desc: '允许分享，但必须注明来源与作者。' },
+  { code: 'allow_derivatives', label: '允许改编', desc: '允许基于此内容二次创作。' },
+  { code: 'custom', label: '自定义', desc: '有单独授权协议，以协议为准。' },
+]
+
+export function usageLicenseMeta(code) {
+  return usageLicenses.find((l) => l.code === code) || usageLicenses[0]
+}
+
 export function visibilityMeta(key) {
   return visibilityScopes[key] || visibilityScopes.private
 }

@@ -178,27 +178,46 @@ def analyze_case(
 
     # ── 第三步：决策 ──
     if det.hard_fail:
+        # 明确命中已启用的硬性规则 → 自动拒绝（设计书 §5.7）
         decision_name = "REJECT"
     elif not semantic_available:
         # 安全降级：模型不可用 → 暂缓发布，不默认放行
         decision_name = "REVIEW"
-        case.status = "pending_human_review"
-    elif semantic.get("recommendation") == "reject" and _is_explainable(semantic):
-        decision_name = "REJECT"
+    elif semantic.get("recommendation") == "reject":
+        #
+        # **模型说 reject 不等于能自动拒绝**（设计书 §5.7）：
+        # 「自动拒绝只允许用于经过平台确认、可解释、可测试的硬规则。
+        # 其余模型判断默认 REVIEW。」
+        #
+        # 早前这里只要模型带证据就自动拒 —— 于是模型一次误判，
+        # 案件直接进终态 rejected，教师再也救不回来，内容永远发不出去。
+        decision_name = "REVIEW"
     elif semantic.get("recommendation") == "review":
         decision_name = "REVIEW"
-        case.status = "pending_human_review"
     else:
         decision_name = "ALLOW"
 
+    # ── 案件状态 + 内容状态 ──
+    #
+    # 早前这里只改案件状态、**从不改内容状态** ——
+    # 于是 ALLOW 的内容永远卡在 draft（案件 approved 了，内容却发不出去），
+    # REJECT 的内容也还挂着 draft。
+    # 设计书 §5.7：ALLOW「由业务服务推进发布」、REJECT「向作者展示原因与修改/申诉入口」。
+    resource = _target_resource(db, case)
     if decision_name == "ALLOW":
         case.status = "approved"
+        if resource is not None and resource.status == "draft":
+            resource.status = "published"
+            resource.published_at = resource.published_at or datetime.now()
     elif decision_name == "REJECT":
         # 被拒的案件必须离开 analyzing ——
         # 否则它会一直挂在教师的待处理队列里，永远不会被流转出去。
         case.status = "rejected"
+        if resource is not None and resource.status == "draft":
+            resource.status = "removed"
     elif decision_name == "REVIEW":
         case.status = "pending_human_review"
+
 
     # ── 第四步：落决策记录 ──
     decision = ModerationDecision(
@@ -331,6 +350,12 @@ def apply_review_action(
 
     if resource is not None and target_status:
         resource.status = target_status
+        # 发布时间：审核通过时补上。
+        #
+        # 早前这里只改 status，不写 published_at —— 审核通过的内容
+        # 在卡片上就没有发布时间（而「已发布」的内容是按这个字段算的）。
+        if target_status == "published" and not resource.published_at:
+            resource.published_at = datetime.now()
 
     case.updated_at = datetime.now()
     db.commit()

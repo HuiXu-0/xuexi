@@ -112,9 +112,21 @@ def db(engine) -> Iterator:
 
     做法：删表重建。种子数据带唯一约束（role.code / permission.code /
     user_capabilities），复用同一批数据会撞 IntegrityError。
+
+    **重建时要关掉外键检查** —— 测试库是用完整的 `scripts/schema.sql` 建的，
+    里面有些表（如 resource_embedding_chunks）在 ORM 的 metadata 里没有对应模型。
+    它们带着指向 resources 的外键，于是 drop_all 删 resources 时被拦下来：
+    「Cannot drop table 'resources' referenced by a foreign key constraint」。
+
+    注意 FOREIGN_KEY_CHECKS 是**会话级**变量 —— 必须让关外键、删表、建表
+    **走同一条连接**，否则关掉的设置作用不到 drop_all 自己开的那条连接上。
     """
-    Base.metadata.drop_all(engine)
-    Base.metadata.create_all(engine)
+    with engine.connect() as conn:
+        conn.execute(text("SET FOREIGN_KEY_CHECKS=0"))
+        Base.metadata.drop_all(conn)
+        Base.metadata.create_all(conn)
+        conn.execute(text("SET FOREIGN_KEY_CHECKS=1"))
+        conn.commit()
 
     # ORM 建不出 ngram 全文索引（那是 MySQL 专有语法），
     # 手动补上，让检索测试走的是真实的中文全文检索路径而不是 LIKE 降级。

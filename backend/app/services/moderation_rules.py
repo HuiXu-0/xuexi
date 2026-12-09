@@ -98,11 +98,18 @@ def check_deterministic(
         evidence: list[dict[str, Any]] = []
 
         if rule.name == "必填字段缺失":
-            for fname, value in fields.items():
-                if not (value or "").strip():
-                    matched = True
-                    detail = f"字段「{fname}」为空"
-                    break
+            # 只有**标题**是永远必填的；正文与链接至少要有一个。
+            #
+            # 早前这里是「遍历所有字段，任一为空就命中」——
+            # 于是 url、source_note 这类**选填**字段为空也会被硬拒。
+            # 后果很严重：发一篇不带链接的笔记会被规则直接拒绝，
+            # 而模型明明判「未发现任何风险特征」。
+            if not (fields.get("title") or "").strip():
+                matched = True
+                detail = "必填字段「标题」为空"
+            elif not (fields.get("body") or "").strip() and not (fields.get("url") or "").strip():
+                matched = True
+                detail = "正文与链接至少需要填写一项"
 
         elif rule.name == "内容长度超限":
             limit = 20000

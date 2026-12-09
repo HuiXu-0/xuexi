@@ -1,6 +1,12 @@
+import { usageLicenses } from './dict.js'
+
 /**
- * 各类“创建 / 提交”表单的字段定义，由 ModalHost 动态渲染。
+ * 各类「创建 / 提交」表单的字段定义，由 ModalHost 动态渲染。
  * type: input | textarea | select；options 为 [value, label] 数组。
+ *
+ * 使用许可用**受控下拉**而不是自由文本 —— 后端只认设计书 §2.5 的 5 个值，
+ * 而数据库列是 varchar(32) + 严格模式：填自由文本会让整条创建失败，
+ * 而前端会回退到本地演示数据，用户以为提交成功了、其实库里什么都没有。
  */
 export const createSchemas = {
   group: {
@@ -48,7 +54,7 @@ export const createSchemas = {
       { name: 'category', label: '主要分类', type: 'select', options: [['programming', '编程基础'], ['hardware', '硬件与嵌入式'], ['practice', '项目复盘'], ['ai', '人工智能'], ['other', '其他']] },
       { name: 'visibility', label: '可见范围', type: 'select', options: [['personal', '仅自己可见'], ['campus', '校内可见'], ['public', '公开可见']] },
       { name: 'source', label: '引用来源（如有）', placeholder: '填写原始链接、作者或来源说明' },
-      { name: 'license', label: '使用许可说明', placeholder: '例如：仅供学习参考，未经许可不得转载' },
+      { name: 'license', label: '使用许可', type: 'select', options: usageLicenses.map((l) => [l.code, l.label]) },
     ],
   },
   resource: {

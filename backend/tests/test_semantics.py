@@ -441,11 +441,17 @@ def test_reviewer_with_empty_scope_cannot_act_out_of_scope(client, db, seeded):
 # ═════════════════════════════════════════════════════════════
 # ⑥ 审核结论与状态流转
 # ═════════════════════════════════════════════════════════════
-def test_reject_is_reported_as_failed_not_success(client, db, seeded, monkeypatch):
-    """内容被拒 → envelope status 必须是 failed，不能是 success。
+def test_model_reject_is_reported_as_pending_review_not_success(
+    client, db, seeded, monkeypatch
+):
+    """模型判 reject → envelope status 是 pending_review，不是 success、也不是 failed。
+
+    设计书 §5.7：「自动拒绝只允许用于经过平台确认、可解释、可测试的硬规则。
+    其余模型判断默认 REVIEW。」所以模型说「这是垃圾广告」并不等于内容被拒 ——
+    它进的是人工复核队列，envelope 相应地报 pending_review。
 
     设计书 §8.2.1：failed=内容有问题，safe_fallback=服务挂了，
-    混成同一个提示就是在跟用户说错话。
+    混成同一个提示就是在跟用户说错话。pending_review 是第三件事 —— 内容待人工看。
     """
     from app.api.v1 import moderation as mod_api
 
@@ -462,8 +468,6 @@ def test_reject_is_reported_as_failed_not_success(client, db, seeded, monkeypatc
         },
     )
 
-    # 用**真实存在且属于该学生**的资源 ——
-    # 早前这里写 content_id="x"，新的归属校验会正确返回 404，测不到冒名逻辑。
     rid = _make_resource(db, "垃圾广告内容", "加微信", status="draft", author="u_student")
     r = client.post(
         "/api/moderation/check",
@@ -471,9 +475,11 @@ def test_reject_is_reported_as_failed_not_success(client, db, seeded, monkeypatc
         json={"content_type": "platform_note", "content_id": rid,
               "snapshot": {"title": "垃圾广告内容", "body": "加微信"}},
     )
-    assert r.json()["data"]["decision"] == "REJECT"
-    assert r.json()["status"] == "failed", (
-        f"内容被拒但 envelope status={r.json()['status']}"
+    assert r.json()["data"]["decision"] == "REVIEW", (
+        f"模型判断不该自动终结，应转人工复核：{r.json()["data"]["decision"]}"
+    )
+    assert r.json()["status"] == "pending_review", (
+        f"模型判断的 envelope 应为 pending_review，实际 {r.json()["status"]}"
     )
 
 
