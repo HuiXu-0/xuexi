@@ -1,6 +1,7 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { onMounted, computed, ref } from 'vue'
 import AdminShell from '../../components/AdminShell.vue'
+import { useApiList } from '../../composables/useApiList.js'
 import AppIcon from '../../components/AppIcon.vue'
 import AdminReasonForm from '../../components/AdminReasonForm.vue'
 import { adminStore, applyAdminAction } from '../../stores/admin.js'
@@ -18,8 +19,37 @@ import { showToast } from '../../composables/useToast.js'
  *   - 需要查看命中与误判情况。
  */
 
-const rules = computed(() =>
-  ruleSeeds.map((r) => {
+function mapRemoteRule(r) {
+  return {
+    id: r.rule_id,
+    name: r.name,
+    type: r.rule_type === 'deterministic' ? '确定性规则' : '语义规则',
+    scope: r.scope || '全部提交字段',
+    hits: 0,
+    falsePositives: 0,
+    state: r.enabled ? 'active' : 'draft',
+    version: 'v' + (r.version || 1),
+    body: r.body || '',
+  }
+}
+
+
+/**
+ * 从后端读管理端列表。
+ *
+ * 后端不可达（静态站点访问不到本机 8000 端口）时保留前端自带的示例数据，
+ * 并在界面上标注 —— 不能让管理员以为看到的是真实数据。
+ */
+const {
+  items: remoteItems,
+  error: listError,
+  load: loadList,
+} = useApiList('/api/admin/rules')
+
+onMounted(loadList)
+
+const rules = computed(() => {
+  const local = ruleSeeds.map((r) => { 
     const rt = adminStore.ruleStates[r.id] || {}
     return {
       ...r,
@@ -30,7 +60,12 @@ const rules = computed(() =>
       history: rt.history || [],
     }
   })
-)
+  if (listError.value) return local
+  const remote = remoteItems.value.map(mapRemoteRule)
+  const remoteIds = new Set(remote.map((x) => x.id))
+  const sessionOnly = local.filter((x) => adminStore.ruleStates[x.id])
+  return [...remote, ...sessionOnly.filter((x) => !remoteIds.has(x.id))]
+})
 
 /** 误判率超过 15% 的规则需要重点关注 */
 function fpRate(r) {
@@ -97,14 +132,14 @@ function cancel() {
   pending.value = { id: '', action: '' }
 }
 
-function confirm({ reason, caseNo }) {
+async function confirm({ reason, caseNo }) {
   const rule = rules.value.find((r) => r.id === pending.value.id)
   if (!rule) return
   const action = pending.value.action
   const def = actionDef[action]
   if (!def) return
 
-  const res = applyAdminAction({
+  const res = await applyAdminAction({
     type: def.type,
     target: `${rule.name} ${rule.version}`,
     reason,

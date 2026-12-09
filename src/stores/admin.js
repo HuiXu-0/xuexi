@@ -1,5 +1,6 @@
 import { reactive } from 'vue'
 import { authStore } from './auth.js'
+import { apiFetch } from '../services/api.js'
 
 /**
  * 管理员端统一动作层。
@@ -226,15 +227,29 @@ export function writeAudit({ type, target, action, reason, result, caseNo = '' }
 /**
  * 执行一个管理动作。
  *
+ * **动作会真的写进服务器的审计表**（`POST /api/admin/actions`）——
+ * 早前这里只往浏览器内存 `unshift` 一条记录，**刷新就没了**，
+ * 服务器上没有任何痕迹：出了事查无对证。
+ *
  * @param {object} opts
  * @param {string} opts.type      动作类型，见 adminActionTypes
  * @param {string} opts.target    操作对象（展示用）
  * @param {string} [opts.reason]  处理理由 —— 高影响动作必填
  * @param {string} [opts.caseNo]  关联案件编号
+ * @param {string} [opts.targetType] 对象类型（写审计用，默认取动作类别）
+ * @param {string} [opts.targetId]   对象 id（写审计用）
  * @param {Function} [opts.mutate] 真正改变状态的回调，返回处理结果文案
- * @returns {{ ok: boolean, message?: string, record?: object }}
+ * @returns {Promise<{ ok: boolean, message?: string, record?: object }>}
  */
-export function applyAdminAction({ type, target, reason = '', caseNo = '', mutate } = {}) {
+export async function applyAdminAction({
+  type,
+  target,
+  reason = '',
+  caseNo = '',
+  targetType = '',
+  targetId = '',
+  mutate,
+} = {}) {
   const def = adminActionTypes[type]
   if (!def) {
     return { ok: false, message: '未知的操作类型，正式平台不应出现这种情况。' }
@@ -249,6 +264,29 @@ export function applyAdminAction({ type, target, reason = '', caseNo = '', mutat
 
   const result = mutate ? mutate() : ''
 
+  /* ── 真的落库 ── */
+  let persisted = false
+  let serverId = ''
+  let failure = ''
+  try {
+    const res = await apiFetch('/api/admin/actions', {
+      method: 'POST',
+      body: {
+        action: def.auditType,
+        target_type: targetType || def.auditType,
+        target_id: targetId || '',
+        reason: trimmed || '未填写理由',
+        result: result || '已执行',
+        case_no: caseNo || '',
+      },
+    })
+    persisted = true
+    serverId = res?.id || ''
+  } catch (err) {
+    failure = err?.message || '无法连接后端服务'
+  }
+
+  /* 本地也记一份，界面能立刻回显 */
   const record = writeAudit({
     type: def.auditType,
     target,
@@ -258,7 +296,21 @@ export function applyAdminAction({ type, target, reason = '', caseNo = '', mutat
     caseNo,
   })
 
-  return { ok: true, message: `${def.label}已完成，操作已记入审计日志（${record.id}）。`, record }
+  if (!persisted) {
+    return {
+      ok: false,
+      message:
+        `${def.label}已在本地生效，但**未能写入服务器审计日志**（${failure}）。` +
+        '刷新后这条记录会丢失，请检查后端是否在运行。',
+      record,
+    }
+  }
+
+  return {
+    ok: true,
+    message: `${def.label}已完成，操作已记入审计日志（${serverId || record.id}）。`,
+    record,
+  }
 }
 
 /* ---------- 便捷读取 ---------- */

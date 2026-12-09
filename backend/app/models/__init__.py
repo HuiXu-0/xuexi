@@ -4,6 +4,7 @@
 否则模型不会注册到 metadata，建表会漏表。
 """
 
+from app.models.agent_ops import AgentConfig, AgentFeedback, AgentRun
 from app.models.audit import AuditEvent
 from app.models.llm_providers import LlmProvider
 from app.models.learning import (
@@ -58,6 +59,9 @@ from app.models.users import (
 )
 
 __all__ = [
+    "AgentConfig",
+    "AgentFeedback",
+    "AgentRun",
     "AuditEvent",
     "LlmProvider",
     "User",

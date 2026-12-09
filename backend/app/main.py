@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 
 from app.api.v1 import (
     admin,
+    admin_views,
     auth,
     forum,
     learning,
@@ -83,6 +84,7 @@ app.include_router(moderation.router)
 app.include_router(learning.router)
 app.include_router(learning.agent_router)
 app.include_router(admin.router)
+app.include_router(admin_views.router)
 app.include_router(llm_providers.router)
 
 

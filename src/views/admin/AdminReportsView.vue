@@ -1,6 +1,7 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { onMounted, computed, ref } from 'vue'
 import AdminShell from '../../components/AdminShell.vue'
+import { useApiList } from '../../composables/useApiList.js'
 import AppIcon from '../../components/AppIcon.vue'
 import AdminReasonForm from '../../components/AdminReasonForm.vue'
 import { adminStore, applyAdminAction } from '../../stores/admin.js'
@@ -21,8 +22,41 @@ import { showToast } from '../../composables/useToast.js'
 
 const filter = ref('all')
 
-const reports = computed(() =>
-  reportSeeds.map((r) => {
+function mapRemoteReport(r) {
+  const state = REPORT_STATE_MAP[r.status] || 'submitted'
+  return {
+    id: r.report_id,
+    contentType: r.target_type,
+    title: r.target_id,
+    desc: r.reason || '',
+    reporter: r.reporter_id || '匿名',
+    submittedAt: (r.created_at || '').replace('T', ' ').slice(0, 16),
+    severity: r.appeal ? 'high' : 'medium',
+    state,
+    reason: r.appeal ? r.appeal.reason : '',
+    at: r.appeal && r.appeal.created_at ? r.appeal.created_at.replace('T', ' ').slice(0, 16) : '',
+    notifyAt: '',
+  }
+}
+
+const REPORT_STATE_MAP = { submitted: 'submitted', reviewing: 'accepted', accepted: 'accepted', resolved: 'resolved', dismissed: 'dismissed', closed: 'closed' }
+
+/**
+ * 从后端读管理端列表。
+ *
+ * 后端不可达（静态站点访问不到本机 8000 端口）时保留前端自带的示例数据，
+ * 并在界面上标注 —— 不能让管理员以为看到的是真实数据。
+ */
+const {
+  items: remoteItems,
+  error: listError,
+  load: loadList,
+} = useApiList('/api/admin/reports')
+
+onMounted(loadList)
+
+const reports = computed(() => {
+  const local = reportSeeds.map((r) => { 
     const rt = adminStore.reportStates[r.id] || {}
     const state = rt.state || r.state
     return {
@@ -33,7 +67,12 @@ const reports = computed(() =>
       notifyAt: rt.notifyAt || '',
     }
   })
-)
+  if (listError.value) return local
+  const remote = remoteItems.value.map(mapRemoteReport)
+  const remoteIds = new Set(remote.map((x) => x.id))
+  const sessionOnly = local.filter((x) => adminStore.reportStates[x.id])
+  return [...remote, ...sessionOnly.filter((x) => !remoteIds.has(x.id))]
+})
 
 const filtered = computed(() =>
   filter.value === 'all' ? reports.value : reports.value.filter((r) => r.state === filter.value)
@@ -77,14 +116,14 @@ function cancel() {
   pending.value = { id: '', action: '' }
 }
 
-function confirm({ reason, caseNo }) {
+async function confirm({ reason, caseNo }) {
   const rep = reports.value.find((r) => r.id === pending.value.id)
   if (!rep) return
   const action = pending.value.action
   const def = actionDef[action]
   if (!def) return
 
-  const res = applyAdminAction({
+  const res = await applyAdminAction({
     type: def.type,
     target: `${rep.contentType}：${rep.title}`,
     reason,
@@ -110,8 +149,8 @@ function confirm({ reason, caseNo }) {
 }
 
 /** 通知当事人（普通操作） */
-function notify(rep) {
-  const res = applyAdminAction({
+async function notify(rep) {
+  const res = await applyAdminAction({
     type: 'hide',
     target: `${rep.contentType}：${rep.title}`,
     reason: '向举报人与被举报人发送处理进展通知',

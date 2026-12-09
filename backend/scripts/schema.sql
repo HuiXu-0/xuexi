@@ -687,6 +687,21 @@ CREATE TABLE IF NOT EXISTS agent_runs (
   KEY ix_runs_request (request_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- ── Agent 运行配置（平台级）────────────────────────────────
+-- 三个 Agent 的适用范围、置信度阈值与启停状态。
+-- 这些是**平台配置**：管理员在管理端调了之后必须真的生效，
+-- 不能刷新一下就回到默认值 —— 所以要有服务端存储。
+CREATE TABLE IF NOT EXISTS agent_configs (
+  agent_key   VARCHAR(64) NOT NULL,
+  enabled     TINYINT(1)  NOT NULL DEFAULT 1,
+  threshold   DOUBLE      NOT NULL DEFAULT 0.5,
+  scope       VARCHAR(255) NOT NULL DEFAULT '',
+  note        TEXT        NULL,
+  updated_by  VARCHAR(64) NULL,
+  updated_at  DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (agent_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 -- ── 模型服务（LLM Provider）────────────────────────────────────
 -- 管理员可在管理端切换平台使用的模型服务（设计书 §7.8 的延伸）。
 -- api_key_enc 存的是**加密后**的密钥（服务层用应用 SECRET_KEY 派生密钥加密），

@@ -1,6 +1,7 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { onMounted, computed, ref } from 'vue'
 import AdminShell from '../../components/AdminShell.vue'
+import { apiFetch } from '../../services/api.js'
 import AppIcon from '../../components/AppIcon.vue'
 import AdminReasonForm from '../../components/AdminReasonForm.vue'
 import { adminStore, applyAdminAction } from '../../stores/admin.js'
@@ -42,11 +43,57 @@ const filtered = computed(() =>
   })
 )
 
-const stats = computed(() => [
-  { label: '待处理事项', value: items.value.filter((i) => !i.resolved).length, note: '含举报、审核异常与反馈' },
-  { label: '高严重程度', value: items.value.filter((i) => i.severity === 'high' && !i.resolved).length, note: '需优先处理' },
-  { label: '待分配负责人', value: items.value.filter((i) => i.owner === '待分配').length, note: '演示队列' },
-])
+/**
+ * 平台概览。
+ *
+ * 早前这三个数字全是从前端的「演示队列」算出来的 —— 管理员看到的待处理数
+ * 跟库里真实的待审案件、待处理举报、待分诊反馈毫无关系。
+ */
+const overview = ref(null)
+const overviewError = ref('')
+
+async function loadOverview() {
+  overviewError.value = ''
+  try {
+    overview.value = await apiFetch('/api/admin/overview')
+  } catch (err) {
+    overviewError.value = err?.message || '概览加载失败'
+  }
+}
+
+onMounted(loadOverview)
+
+const stats = computed(() => {
+  const o = overview.value
+  if (!o) {
+    /* 后端不可达时退回原来的算法（示例队列） */
+    return [
+      { label: '待处理事项', value: items.value.filter((i) => !i.resolved).length, note: '含举报、审核异常与反馈' },
+      { label: '高严重程度', value: items.value.filter((i) => i.severity === 'high' && !i.resolved).length, note: '需优先处理' },
+      { label: '待分配负责人', value: items.value.filter((i) => i.owner === '待分配').length, note: '演示队列' },
+    ]
+  }
+  return [
+    {
+      label: '待处理事项',
+      value:
+        (o.moderation?.pending || 0) +
+        (o.moderation?.open_reports || 0) +
+        (o.moderation?.open_feedback || 0),
+      note: '待审案件 + 待处理举报 + 待分诊反馈',
+    },
+    {
+      label: '已发布内容',
+      value: o.resources?.published || 0,
+      note: `草稿 ${o.resources?.draft || 0} 条待审核`,
+    },
+    {
+      label: '平台用户',
+      value: o.users?.total || 0,
+      note: `受限 ${o.users?.restricted || 0} 人 · 停用 ${o.users?.disabled || 0} 人`,
+    },
+  ]
+})
 
 const statusMeta = {
   pending: { label: '待处理', tone: 'amber' },
@@ -66,12 +113,12 @@ function cancel() {
   pending.value = { id: '', action: '' }
 }
 
-function confirm({ reason, caseNo }) {
+async function confirm({ reason, caseNo }) {
   const item = items.value.find((i) => i.id === pending.value.id)
   if (!item) return
   const action = pending.value.action
 
-  const res = applyAdminAction({
+  const res = await applyAdminAction({
     type: action === 'resolve' ? 'workResolve' : 'workReview',
     target: item.title,
     reason,
@@ -91,8 +138,8 @@ function confirm({ reason, caseNo }) {
 }
 
 /** 直接分配负责人（普通操作，不强制填理由） */
-function assign(item, owner) {
-  const res = applyAdminAction({
+async function assign(item, owner) {
+  const res = await applyAdminAction({
     type: 'workAssign',
     target: item.title,
     reason: `分配给 ${owner}`,

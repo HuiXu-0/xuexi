@@ -83,6 +83,7 @@ from app.models.learning import (  # noqa: E402
     Skill,
     SkillConceptRelation,
 )
+from app.models.agent_ops import AgentConfig  # noqa: E402
 from app.models.resources import (  # noqa: E402
     Category,
     ForumGroup,
@@ -187,6 +188,29 @@ def _team_from_metas(metas: list | None) -> str | None:
 
 _SEEN_RESOURCE_KEYS: set[tuple[str, str]] = set()
 
+# Agent 平台配置种子（与前端 data/admin.js 的 agentConfigSeeds 对齐）
+AGENT_CONFIG_SEEDS = [
+    (
+        "search",
+        "全站检索与推荐",
+        0.62,
+        "置信度低于阈值时回退到关键词检索，不做二次生成。",
+    ),
+    (
+        "moderation",
+        "内容审核（笔记 / 帖子 / 外部资源 / 案例 / 竞赛）",
+        0.75,
+        "阈值下调意味着更多内容转人工复核，上调意味着更多内容由 Agent 直接放行。",
+    ),
+    (
+        "planner",
+        "学习路径规划与任务拆分",
+        0.6,
+        "学习计划以草案生成，需用户确认后才生效。",
+    ),
+]
+
+
 DEMO_USERS = [
     ("u_student", "学生演示账号", "student@campus.test", "student", "role_student"),
     ("u_teacher", "教师演示账号", "teacher@campus.test", "teacher", "role_teacher"),
@@ -259,6 +283,23 @@ def seed_roles_and_users(db) -> None:
             )
         )
     db.commit()
+
+    # ── Agent 平台配置 ──
+    #
+    # 三个 Agent 的阈值与启停是**平台配置**：管理员在管理端调了必须真的生效，
+    # 不能刷新一下就回到前端写死的默认值。
+    for key, scope, threshold, note in AGENT_CONFIG_SEEDS:
+        if db.get(AgentConfig, key) is None:
+            db.add(
+                AgentConfig(
+                    agent_key=key,
+                    enabled=True,
+                    threshold=threshold,
+                    scope=scope,
+                    note=note,
+                    updated_at=datetime.now(),
+                )
+            )
 
 
 def clear_content(db) -> None:

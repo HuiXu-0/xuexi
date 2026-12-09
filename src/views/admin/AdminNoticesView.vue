@@ -1,6 +1,7 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { onMounted, computed, ref } from 'vue'
 import AdminShell from '../../components/AdminShell.vue'
+import { useApiList } from '../../composables/useApiList.js'
 import AppIcon from '../../components/AppIcon.vue'
 import AdminReasonForm from '../../components/AdminReasonForm.vue'
 import { adminStore, applyAdminAction } from '../../stores/admin.js'
@@ -58,8 +59,42 @@ const formReady = computed(() => form.value.title.trim() && form.value.body.trim
 
 /* ---------- 通知列表 ---------- */
 /** 静态种子 + 本次会话新建/修改的运行时状态 */
-const notices = computed(() =>
-  adminNoticeSeeds.map((n) => {
+function mapRemoteNotice(n) {
+  const state = NOTICE_STATE_MAP[n.status] || 'draft'
+  return {
+    id: n.notice_id,
+    title: n.title,
+    body: n.body || n.summary || '',
+    publisher: n.publisher_org || '平台',
+    scope: 'campus',
+    importance: n.importance || 'normal',
+    pinned: !!n.pinned,
+    state,
+    publishedAt: (n.updated_at || '').slice(0, 10),
+    expireAt: (n.expires_at || '').slice(0, 10),
+    changes: [],
+    meta: adminNoticeMeta(state),
+  }
+}
+
+const NOTICE_STATE_MAP = { draft: 'draft', published: 'published', removed: 'expired' }
+
+/**
+ * 从后端读管理端列表。
+ *
+ * 后端不可达（静态站点访问不到本机 8000 端口）时保留前端自带的示例数据，
+ * 并在界面上标注 —— 不能让管理员以为看到的是真实数据。
+ */
+const {
+  items: remoteItems,
+  error: listError,
+  load: loadList,
+} = useApiList('/api/admin/notices')
+
+onMounted(loadList)
+
+const notices = computed(() => {
+  const local = adminNoticeSeeds.map((n) => { 
     const rt = adminStore.noticeStates[n.id] || {}
     return {
       ...n,
@@ -69,7 +104,12 @@ const notices = computed(() =>
       meta: adminNoticeMeta(rt.state || n.state),
     }
   })
-)
+  if (listError.value) return local
+  const remote = remoteItems.value.map(mapRemoteNotice)
+  const remoteIds = new Set(remote.map((x) => x.id))
+  const sessionOnly = local.filter((x) => adminStore.noticeStates[x.id])
+  return [...remote, ...sessionOnly.filter((x) => !remoteIds.has(x.id))]
+})
 
 const publishedCount = computed(() => notices.value.filter((n) => n.state === 'published').length)
 const expiringCount = computed(
@@ -185,7 +225,7 @@ function cancel() {
   pending.value = { id: '', action: '' }
 }
 
-function confirm({ reason, caseNo }) {
+async function confirm({ reason, caseNo }) {
   const notice = notices.value.find((n) => n.id === pending.value.id)
   if (!notice) return
   const action = pending.value.action
@@ -200,7 +240,7 @@ function confirm({ reason, caseNo }) {
     expire: 'expired',
   }
 
-  const res = applyAdminAction({
+  const res = await applyAdminAction({
     type: def.type,
     target: notice.title,
     reason,
