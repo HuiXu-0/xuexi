@@ -1,11 +1,13 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import AppIcon from '../../components/AppIcon.vue'
 import { demoStore } from '../../stores/demo.js'
 import { teacherStore } from '../../stores/teacher.js'
 import { recommendMeta } from '../../data/dict.js'
 import { showToast } from '../../composables/useToast.js'
+import { useApiList } from '../../composables/useApiList.js'
+import { apiFetch } from '../../services/api.js'
 
 /**
  * 授权确认状态（设计书 §4.2 教师端导航第 4 项）。
@@ -24,10 +26,28 @@ import { showToast } from '../../composables/useToast.js'
 const router = useRouter()
 
 /** 学生对展示范围的确认记录 */
-const authRecords = computed(() => {
-  const records = Object.entries(demoStore.caseAuthorizations || {}).map(([caseId, v]) => ({
+/**
+ * 案例展示范围的确认记录：后端优先。
+ *
+ * §6.3.3「平台应保存学生对具体展示范围的确认记录」——
+ * 这些记录必须来自服务器，不能只活在某个人的浏览器内存里。
+ */
+const authApi = useApiList('/api/teacher/authorizations', {
+  fallback: Object.entries(demoStore.caseAuthorizations || {}).map(([caseId, v]) => ({
+    id: caseId,
     caseId,
     ...v,
+  })),
+})
+
+const authRecords = computed(() => {
+  const list = authApi.error.value ? authApi.fallbackItems() : authApi.items.value
+  const records = list.map((r) => ({
+    ...r,
+    caseId: r.caseId || r.id,
+    sections: r.sections || {},
+    title: r.title || r.caseTitle || '',
+    updatedAt: r.updatedAt || '',
   }))
   /* 推荐申请里带的确认信息也一并列出（教师自己发起的那些） */
   const fromRequests = demoStore.recommendRequests.map((r) => ({
@@ -42,6 +62,11 @@ const authRecords = computed(() => {
   const seen = new Set(records.map((r) => r.caseId))
   return [...records, ...fromRequests.filter((r) => !seen.has(r.caseId))]
 })
+
+/** 后端不可达的提示 */
+const authError = computed(() => authApi.error.value)
+
+onMounted(() => authApi.load())
 
 /** 待学生确认的（教师视角下最需要关注的状态） */
 const pendingCount = computed(
@@ -60,15 +85,46 @@ const sectionLabels = {
   license: '使用许可',
 }
 
-function onRemind() {
-  showToast(
-    '已记录一条演示提醒。正式平台需要向学生发送确认通知，并保留确认时间与确认范围的记录。'
-  )
+/**
+ * 提醒学生确认展示范围。
+ *
+ * **只能提醒，不能代确认**（§6.3.3、§6.3.4）——
+ * 学生授权范围是最终公开范围的上限，教师替学生确认等于教师
+ * 替学生决定公开什么，那不是授权而是代办。
+ *
+ * 早前这里只是弹一句「已记录一条演示提醒」，什么都没做。
+ * 现在真的调后端：提醒会写进审计日志。
+ */
+async function onRemind(a) {
+  const authId = a?.id || a?.caseId
+  if (!authId) {
+    showToast('这条记录没有可提醒的编号。')
+    return
+  }
+  try {
+    const data = await apiFetch(`/api/teacher/authorizations/${authId}/remind`, {
+      method: 'POST',
+      body: { note: '请尽快确认最终公开范围。' },
+    })
+    showToast(data.message || '已记录一次提醒。')
+  } catch (err) {
+    showToast(`提醒未记录：${err?.message || '后端不可达'}`)
+  }
 }
 </script>
 
 <template>
   <section class="subpage">
+
+    <!-- 后端不可达时退回静态示例数据 —— 必须说清楚，否则用户以为看到的是真实数据 -->
+    <div v-if="authError" class="page-callout">
+      <AppIcon name="i-info" />
+      <div>
+        当前展示的是<strong>内置示例内容</strong> —— 后端未连接，读取失败：{{ authError }}。
+        启动本机后端后，本页会自动改为显示数据库中的真实内容。
+      </div>
+    </div>
+
     <div class="page-heading">
       <div>
         <div class="page-kicker">AUTHORIZATION RECORD</div>
@@ -146,7 +202,7 @@ function onRemind() {
             <button
               v-if="['pending', 'modified'].includes(a.state)"
               class="mini-btn"
-              @click="onRemind"
+              @click="onRemind(a)"
             >
               提醒学生确认
             </button>

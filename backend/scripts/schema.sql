@@ -219,6 +219,11 @@ CREATE TABLE IF NOT EXISTS forum_groups (
   channels     TEXT         NOT NULL,
   rules        TEXT         NOT NULL,
   member_count INT          NOT NULL DEFAULT 0,
+  goal         TEXT         NULL,
+  tags         TEXT         NULL,
+  icon         VARCHAR(64)  NULL,
+  scope_text   TEXT         NULL,
+  updated_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   KEY ix_forum_groups_creator (creator_id),
@@ -284,6 +289,81 @@ CREATE TABLE IF NOT EXISTS resource_embedding_chunks (
   UNIQUE KEY uq_embedding_chunk (resource_id, chunk_index),
   KEY ix_embedding_resource (resource_id),
   CONSTRAINT fk_embedding_resource FOREIGN KEY (resource_id) REFERENCES resources(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ── 教师端（学习小组 / 通知 / 提问 / 案例范围确认）────────────────
+-- 这几张表对应的数据此前只存在于前端的静态文件里，
+-- 教师端五个页面读的是写死的示例数据，服务器上并没有这些记录。
+
+CREATE TABLE IF NOT EXISTS forum_join_requests (
+  id             VARCHAR(64)  NOT NULL,
+  group_id       VARCHAR(64)  NOT NULL,
+  applicant_id   VARCHAR(64)  NULL,
+  applicant_name VARCHAR(128) NULL,
+  reason         TEXT         NULL,
+  status         VARCHAR(32)  NOT NULL DEFAULT 'pending',
+  handled_by     VARCHAR(64)  NULL,
+  handled_at     DATETIME     NULL,
+  created_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY ix_join_requests_group (group_id),
+  KEY ix_join_requests_status (status),
+  CONSTRAINT fk_join_requests_group FOREIGN KEY (group_id) REFERENCES forum_groups(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS teacher_notices (
+  id             VARCHAR(64)  NOT NULL,
+  title          VARCHAR(255) NOT NULL,
+  publisher      VARCHAR(128) NULL,
+  publisher_unit VARCHAR(128) NULL,
+  body           TEXT         NULL,
+  importance     VARCHAR(32)  NOT NULL DEFAULT 'normal',
+  visibility     VARCHAR(32)  NOT NULL DEFAULT 'campus',
+  pinned         TINYINT(1)   NOT NULL DEFAULT 0,
+  state          VARCHAR(32)  NOT NULL DEFAULT 'published',
+  changes        TEXT         NULL,
+  published_at   DATETIME     NULL,
+  expires_at     DATETIME     NULL,
+  created_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY ix_teacher_notices_state (state)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS teacher_questions (
+  id          VARCHAR(64)  NOT NULL,
+  kind        VARCHAR(32)  NOT NULL DEFAULT 'ask',
+  title       VARCHAR(255) NOT NULL,
+  body        TEXT         NULL,
+  asker_id    VARCHAR(64)  NULL,
+  asker_name  VARCHAR(128) NULL,
+  group_id    VARCHAR(64)  NULL,
+  group_title VARCHAR(255) NULL,
+  priority    VARCHAR(32)  NOT NULL DEFAULT 'normal',
+  status      VARCHAR(32)  NOT NULL DEFAULT 'open',
+  due_at      DATETIME     NULL,
+  answered_at DATETIME     NULL,
+  answer      TEXT         NULL,
+  created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY ix_teacher_questions_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 案例展示范围的确认记录（设计书 §6.3.3）。
+-- 注意：**没有「代确认人」字段** —— 教师只能查看和提醒，
+-- 不能替学生确认或扩大范围。
+CREATE TABLE IF NOT EXISTS resource_case_authorizations (
+  id           VARCHAR(64)  NOT NULL,
+  case_id      VARCHAR(64)  NOT NULL,
+  case_title   VARCHAR(255) NULL,
+  student_id   VARCHAR(64)  NULL,
+  sections     TEXT         NOT NULL,
+  state        VARCHAR(32)  NOT NULL DEFAULT 'pending',
+  note         TEXT         NULL,
+  confirmed_at DATETIME     NULL,
+  updated_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY ix_case_auth_case (case_id),
+  CONSTRAINT fk_case_auth_case FOREIGN KEY (case_id) REFERENCES resources(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- ── 审核治理 ────────────────────────────────────────────────

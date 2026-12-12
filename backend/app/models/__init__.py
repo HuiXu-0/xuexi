@@ -48,6 +48,12 @@ from app.models.resources import (
     ResourceTag,
     Tag,
 )
+from app.models.teacher_ops import (
+    ForumJoinRequest,
+    ResourceCaseAuthorization,
+    TeacherNotice,
+    TeacherQuestion,
+)
 from app.models.users import (
     Permission,
     Role,
@@ -59,6 +65,10 @@ from app.models.users import (
 )
 
 __all__ = [
+    "ForumJoinRequest",
+    "ResourceCaseAuthorization",
+    "TeacherNotice",
+    "TeacherQuestion",
     "AgentConfig",
     "AgentFeedback",
     "AgentRun",

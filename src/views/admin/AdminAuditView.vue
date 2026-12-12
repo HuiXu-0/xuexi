@@ -25,6 +25,10 @@ function inferAuditType(action = '') {
   if (action.startsWith('agent.')) return 'agent'
   if (action.startsWith('notice.')) return 'publish'
   if (action.startsWith('feedback.')) return 'feedback'
+  // 教师端的事务：小组的加入申请处置
+  if (action.startsWith('group.')) return 'work'
+  // 案例展示范围的确认（§6.3.3）—— 属于内容治理
+  if (action.startsWith('case.')) return 'content'
   return 'work'
 }
 

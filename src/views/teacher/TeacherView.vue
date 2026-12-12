@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AppIcon from '../../components/AppIcon.vue'
 import { authStore } from '../../stores/auth.js'
@@ -15,6 +15,8 @@ import {
 import { recommendStates } from '../../stores/caseAuth.js'
 import { contentStates, contentStateOrder, recommendMeta, reviewTaskStates } from '../../data/dict.js'
 import { showToast } from '../../composables/useToast.js'
+import { useApiList } from '../../composables/useApiList.js'
+import { apiFetch } from '../../services/api.js'
 
 /**
  * 教师工作台（设计书 §6.1）。
@@ -39,18 +41,45 @@ const hasContentAdmin = computed(() => authStore.role === 'admin' || authStore.c
  * 待处理加入申请按 groupId 归组统计。
  * 不能用申请 id 前缀去猜归属 —— 申请 id 是 JR-xxx，与小组 id（TG-xxx）无关。
  */
-const myGroups = computed(() =>
-  teacherGroups.map((g) => {
+/**
+ * 我管理的小组：后端优先。
+ *
+ * 待处理申请数由后端一并给出（前端此前要自己按 groupId 归组统计）。
+ */
+const groupsApi = useApiList('/api/teacher/groups', { fallback: teacherGroups })
+
+const myGroups = computed(() => {
+  const list = groupsApi.error.value ? groupsApi.fallbackItems() : groupsApi.items.value
+  return list.map((g) => {
     const runtime = groupState(g)
     const pendingCount = pendingJoinRequests.filter(
       (r) => r.groupId === g.id && (teacherStore.joinRequests[r.id]?.status || r.status) === 'pending'
     ).length
-    return { ...runtime, pending: pendingCount }
+    return { ...runtime, pending: groupsApi.error.value ? pendingCount : (g.pending ?? pendingCount) }
   })
-)
+})
 
 /* ---------- §6.1.2 待处理的案例推荐申请 ---------- */
+/**
+ * 待处理的案例推荐申请：后端优先。
+ *
+ * 后端给的是「案例 + 学生的展示范围确认状态」——
+ * 推荐申请要成立就得等学生确认展示范围，所以读同一份数据。
+ */
+const authApi = useApiList('/api/teacher/authorizations', { fallback: [] })
+
 const pendingRecommendations = computed(() => {
+  const fromBackend = authApi.error.value
+    ? []
+    : authApi.items.value.map((a) => ({
+        id: a.caseId || a.id,
+        title: a.caseTitle || '',
+        author: a.studentName || '待确认作者',
+        reason: a.note || '等待学生确认展示范围。',
+        createdAt: a.updatedAt || '',
+        state: a.state || 'pending',
+        isLocal: true,
+      }))
   const local = demoStore.recommendRequests.map((r) => ({
     id: r.id,
     title: r.caseTitle,
@@ -71,7 +100,8 @@ const pendingRecommendations = computed(() => {
       isLocal: false,
     },
   ]
-  return [...local, ...demo]
+  const base = fromBackend.length ? fromBackend : [...local, ...demo]
+  return base
     .filter((r) => ['pending', 'modified'].includes(r.state))
     .map((r) => ({
       ...r,
@@ -94,19 +124,55 @@ const humanReviewTasks = computed(() =>
 )
 
 /* ---------- §6.1.2 近期发布的推荐资源或公告 ---------- */
-const publishedItems = computed(() =>
-  teacherPublishedItems.slice(0, 4).map((p) => ({
+const contentApi = useApiList('/api/teacher/content', { fallback: teacherPublishedItems })
+
+const publishedItems = computed(() => {
+  const list = contentApi.error.value ? contentApi.fallbackItems() : contentApi.items.value
+  return list.slice(0, 4).map((p) => ({
     ...p,
     stateMeta: contentStates[p.state] || contentStates.published,
   }))
-)
+})
 
 /* ---------- §6.1.2 需要回复的学生问题 / 反馈 ---------- */
-const openQuestions = computed(() =>
-  studentQuestions
+const questionsApi = useApiList('/api/teacher/questions', { fallback: studentQuestions })
+
+const openQuestions = computed(() => {
+  const list = questionsApi.error.value ? questionsApi.fallbackItems() : questionsApi.items.value
+  return list
     .filter((q) => (teacherStore.questions[q.id]?.status || q.status) === 'pending')
     .map((q) => ({ ...q, stateMeta: contentStates.pending }))
-)
+})
+
+const overview = ref({})
+const overviewError = ref('')
+
+/**
+ * 后端概览：首页三个数字的真实来源。
+ *
+ * 早前这三个数字全在前端算 —— 与服务器上的实际情况无关。
+ * 这个接口返回的是扁平对象（不是列表），所以用 apiFetch 直取，
+ * 不走 useApiList（那个约定返回 { total, items }）。
+ */
+async function loadOverview() {
+  try {
+    overview.value = await apiFetch('/api/teacher/overview')
+    overviewError.value = ''
+  } catch (err) {
+    overviewError.value = err?.message || '概览加载失败'
+  }
+}
+
+/** 后端不可达的提示 */
+const groupsError = computed(() => groupsApi.error.value)
+
+onMounted(() => {
+  loadOverview()
+  groupsApi.load()
+  authApi.load()
+  contentApi.load()
+  questionsApi.load()
+})
 
 /* ---------- §6.1.2 相关内容状态统计 ---------- */
 const stateStats = computed(() => {
@@ -214,11 +280,32 @@ const todoItems = computed(() => {
   })
 })
 
-const stats = computed(() => [
-  { label: '待处理事项', value: todoItems.value.length, note: '按优先级与截止时间排序' },
-  { label: '我管理的小组', value: myGroups.value.filter((g) => g.status === 'active').length, note: '含已归档共 ' + myGroups.value.length + ' 个' },
-  { label: '待回复问题', value: openQuestions.value.length, note: '来自小组与反馈建议' },
-])
+const stats = computed(() => {
+  /* 后端可达时用真实数字；不可达时退回本地计算 */
+  const ov = overviewError.value ? {} : overview.value
+  const pendingTotal = overviewError.value
+    ? todoItems.value.length
+    : (ov.pending_requests || 0) +
+      (ov.pending_authorizations || 0) +
+      (ov.open_questions || 0) +
+      (ov.pending_reviews || 0)
+
+  return [
+    { label: '待处理事项', value: pendingTotal, note: '按优先级与截止时间排序' },
+    {
+      label: '我管理的小组',
+      value: overviewError.value
+        ? myGroups.value.filter((g) => g.status === 'active').length
+        : ov.groups || 0,
+      note: '含已归档共 ' + myGroups.value.length + ' 个',
+    },
+    {
+      label: '待回复问题',
+      value: overviewError.value ? openQuestions.value.length : ov.open_questions || 0,
+      note: '来自小组与反馈建议',
+    },
+  ]
+})
 
 /* ---------- 操作 ---------- */
 function go(routeName) {
@@ -238,6 +325,16 @@ function replyQuestion(q) {
 
 <template>
   <section class="subpage">
+
+    <!-- 后端不可达时退回静态示例数据 —— 必须说清楚，否则用户以为看到的是真实数据 -->
+    <div v-if="groupsError" class="page-callout">
+      <AppIcon name="i-info" />
+      <div>
+        当前展示的是<strong>内置示例内容</strong> —— 后端未连接，读取失败：{{ groupsError }}。
+        启动本机后端后，本页会自动改为显示数据库中的真实内容。
+      </div>
+    </div>
+
     <div class="page-heading">
       <div>
         <div class="page-kicker">TEACHER WORKSPACE</div>

@@ -218,6 +218,19 @@ class ForumGroup(Base):
     channels: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
     rules: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
     member_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # 教师端补充字段（分组 / 目标 / 标签 / 图标）。
+    # 早前这些只在前端的 teacher.js 里 —— 后端没有，
+    # 于是教师端读到的永远是写死的示例数据。
+    goal: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tags: Mapped[str | None] = mapped_column(Text, nullable=True)
+    icon: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # 「面向哪些学生」的描述性文本 —— 不是可见范围词表。
+    # visibility 是受控词表（private/campus/members/public），
+    # 把这段描述塞进去会污染词表，所以单开一列。
+    scope_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=datetime.now, onupdate=datetime.now
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.now)
 
 

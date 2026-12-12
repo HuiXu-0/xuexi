@@ -24,6 +24,7 @@ from app.api.v1 import (
     llm_providers,
     moderation,
     resources,
+    teacher_views,
     search,
 )
 from app.core.config import get_settings
@@ -80,6 +81,7 @@ app.include_router(auth.router)
 app.include_router(resources.router)
 app.include_router(forum.router)
 app.include_router(search.router)
+app.include_router(teacher_views.router)
 app.include_router(moderation.router)
 app.include_router(learning.router)
 app.include_router(learning.agent_router)

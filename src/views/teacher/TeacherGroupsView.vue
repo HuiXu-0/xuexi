@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import { useRouter } from 'vue-router'
 import {
@@ -18,6 +18,8 @@ import {
   setGroupPostState,
 } from '../../stores/teacher.js'
 import { showToast } from '../../composables/useToast.js'
+import { useApiList } from '../../composables/useApiList.js'
+import { apiFetch } from '../../services/api.js'
 
 /**
  * 学习小组管理（设计书 §6.2）。
@@ -35,12 +37,49 @@ import { showToast } from '../../composables/useToast.js'
 
 const router = useRouter()
 
-/** 当前教师的小组（含运行时状态） */
-const groups = computed(() => teacherGroups.map((g) => groupState(g)))
+/**
+ * 小组列表：后端优先。
+ *
+ * 后端不可达时退回静态示例数据；后端可达却 0 条时**不退回** ——
+ * 那是「真的没有」，拿示例数据糊上去是在骗人。
+ */
+const groupsApi = useApiList('/api/teacher/groups', { fallback: teacherGroups })
 
-/** 当前选中的小组 */
-const activeId = ref(groups.value[0]?.id || '')
-const active = computed(() => groups.value.find((g) => g.id === activeId.value) || groups.value[0])
+/** 当前教师的小组（含运行时状态） */
+const groups = computed(() => {
+  const list = groupsApi.error.value ? groupsApi.fallbackItems() : groupsApi.items.value
+  return list.map((g) => groupState(g))
+})
+
+/**
+ * 当前选中的小组。
+ *
+ * 初始 id 取**静态数据**的第一条 —— 后端数据要等请求回来才有，
+ * 若初值取 groups.value[0]，那会儿还是空数组，active 就是 undefined，
+ * 模板里读 active.rules 直接抛异常、整页白屏。
+ * 兜底的空对象同理：宁可少显示，也不能让页面崩掉。
+ */
+const activeId = ref(teacherGroups[0]?.id || '')
+const active = computed(
+  () =>
+    groups.value.find((g) => g.id === activeId.value) ||
+    groups.value[0] || {
+      id: '',
+      title: '',
+      desc: '',
+      goal: '',
+      icon: '',
+      scope: '',
+      joinMode: 'approve',
+      tags: [],
+      members: 0,
+      pending: 0,
+      channels: [],
+      rules: [],
+      status: 'active',
+      updatedAt: '',
+    }
+)
 
 /** 是否只看进行中的 */
 const onlyActive = ref(false)
@@ -49,14 +88,37 @@ const visibleGroups = computed(() =>
 )
 
 /* ---------- 加入申请（§6.2「管理成员加入申请」） ---------- */
-const requests = computed(() =>
-  pendingJoinRequests
-    .filter((r) => r.groupId === active.value?.id)
-    .map((r) => ({
+const requests = ref([])
+const requestsError = ref('')
+
+/** 加入申请：按当前选中的小组取（路径依赖 activeId，所以不用 useApiList） */
+async function loadRequests() {
+  const gid = active.value?.id
+  if (!gid) return
+  try {
+    const data = await apiFetch(`/api/teacher/groups/${gid}/requests`)
+    requests.value = (data.items || []).map((r) => ({
       ...r,
       state: teacherStore.joinRequests[r.id]?.status || r.status,
     }))
-)
+    requestsError.value = ''
+  } catch (err) {
+    requestsError.value = err?.message || '加入申请加载失败'
+    requests.value = pendingJoinRequests
+      .filter((r) => r.groupId === gid)
+      .map((r) => ({ ...r, state: teacherStore.joinRequests[r.id]?.status || r.status }))
+  }
+}
+
+/** 后端不可达的提示（模板里要能自动解包，所以用 computed） */
+const groupsError = computed(() => groupsApi.error.value)
+
+watch(() => active.value?.id, loadRequests)
+
+onMounted(() => {
+  groupsApi.load()
+  loadRequests()
+})
 
 /* ---------- 频道结构（§5.2.3） ---------- */
 const channels = computed(() =>
@@ -133,9 +195,31 @@ function onEditGroup(group) {
   showToast('小组信息编辑为演示态：正式平台需要支持名称、简介、目标、标签、加入规则与频道结构的完整编辑。')
 }
 
-function onHandleRequest(req, approved) {
-  handleJoinRequest(req.id, approved)
-  showToast(approved ? `已通过 ${req.applicant} 的加入申请（演示态）。` : `已拒绝 ${req.applicant} 的加入申请。`)
+/**
+ * 处理成员加入申请。
+ *
+ * 早前这里是「演示态」—— 只往浏览器内存写一条状态，刷新就没了，
+ * 服务器上的申请还是 pending。批准加入是**高影响动作**（对方真的
+ * 成了小组成员），所以必须落库、必须留审计。
+ */
+async function onHandleRequest(req, approved) {
+  try {
+    const data = await apiFetch(`/api/teacher/groups/${req.groupId}/requests/${req.id}/handle`, {
+      method: 'POST',
+      body: { approved },
+    })
+    /* 本地会话状态同步（让列表立刻反映结果） */
+    handleJoinRequest(req.id, approved)
+    /* 成员数变了 —— 重新拉一次小组列表 */
+    groupsApi.load()
+    /* 申请列表要重新拉：它是加载时的快照，
+       不同步的话列表里还显示着「通过/拒绝」按钮，
+       用户会以为没处理成功，又点一次 —— 后端会返回 409。 */
+    loadRequests()
+    showToast(data.message || (approved ? `已通过 ${req.applicant} 的加入申请。` : `已拒绝 ${req.applicant} 的加入申请。`))
+  } catch (err) {
+    showToast(`处理失败：${err?.message || '后端不可达，申请未被处理'}`)
+  }
 }
 
 function onPostAction(postId, state, reason) {
@@ -156,6 +240,16 @@ function onAssignCoManager() {
 
 <template>
   <section class="subpage">
+
+    <!-- 后端不可达时退回静态示例数据 —— 必须说清楚，否则用户以为看到的是真实数据 -->
+    <div v-if="groupsError" class="page-callout">
+      <AppIcon name="i-info" />
+      <div>
+        当前展示的是<strong>内置示例内容</strong> —— 后端未连接，读取失败：{{ groupsError }}。
+        启动本机后端后，本页会自动改为显示数据库中的真实内容。
+      </div>
+    </div>
+
     <div class="page-heading">
       <div>
         <div class="page-kicker">GROUP MANAGEMENT</div>

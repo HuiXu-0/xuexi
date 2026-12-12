@@ -305,6 +305,12 @@ def seed_roles_and_users(db) -> None:
 def clear_content(db) -> None:
     """清空内容表（保留用户/角色/权限）。"""
     for model in (
+        # 教师端这几张表也要清 —— 否则重跑种子时旧记录会留着，
+        # 而 seed_teacher_data 是「存在则跳过」，数据改了也不会更新。
+        ResourceCaseAuthorization,
+        ForumJoinRequest,
+        TeacherNotice,
+        TeacherQuestion,
         LearningTaskResource,
         LearningTaskConcept,
         LearningTaskSkill,
@@ -860,12 +866,28 @@ def main() -> None:
     print("开始迁移…")
     db = SessionLocal()
     try:
-        print("  1/3 角色与权限…")
+        print("  1/4 角色与权限…")
         seed_roles_and_users(db)
-        print("  2/3 清空内容表…")
+        print("  2/4 清空内容表…")
         clear_content(db)
-        print("  3/3 导入内容数据…")
+        print("  3/4 导入内容数据…")
         seed_content(db)
+        print("  4/4 导入教师端数据…")
+        # 教师端的小组 / 通知 / 提问 / 加入申请此前只在前端的静态文件里，
+        # 教师端五个页面读的是写死的示例数据。放在独立模块里
+        # （scripts/seed_teacher_data.py），单独可读、可改、可跑。
+        #
+        # scripts 目录没有 __init__.py，所以按文件路径加载，
+        # 不走 `from scripts.xxx import`。
+        import importlib.util
+
+        _spec = importlib.util.spec_from_file_location(
+            "seed_teacher_data", BACKEND_ROOT / "scripts" / "seed_teacher_data.py"
+        )
+        _mod = importlib.util.module_from_spec(_spec)
+        _spec.loader.exec_module(_mod)
+        _mod.migrate_columns(db)
+        _mod.seed_teacher_data(db)
 
         counts = {
             "资源": db.execute(select(Resource.id)).scalars().all(),

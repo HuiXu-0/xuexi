@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AppIcon from '../../components/AppIcon.vue'
 import { demoStore } from '../../stores/demo.js'
@@ -19,6 +19,7 @@ import {
 } from '../../data/dict.js'
 import { createRecommendRequest } from '../../stores/caseAuth.js'
 import { showToast } from '../../composables/useToast.js'
+import { useApiList } from '../../composables/useApiList.js'
 
 /**
  * 优秀案例推荐管理（设计书 §6.3）。
@@ -38,7 +39,33 @@ import { showToast } from '../../composables/useToast.js'
 const router = useRouter()
 
 /* ---------- 当前教师发起的推荐（§6.3.3 权限边界） ---------- */
+/**
+ * 推荐申请：后端优先。
+ *
+ * 后端给的是「案例 + 学生对展示范围的确认状态」——
+ * 推荐申请本来就是等学生确认展示范围才成立，所以读的是同一份数据。
+ */
+const authApi = useApiList('/api/teacher/authorizations', { fallback: [] })
+
 const myRecommendations = computed(() => {
+  const fromBackend = authApi.error.value
+    ? []
+    : authApi.items.value.map((a) => {
+        const sections = a.sections || {}
+        const visible = Object.keys(sections).filter((k) => sections[k])
+        return {
+          id: a.caseId || a.id,
+          title: a.caseTitle || '',
+          author: a.studentName || '待作者确认',
+          reason: a.note || '等待学生确认展示范围。',
+          createdAt: a.updatedAt || '',
+          scope: '校内可见',
+          fields: visible.length ? visible.join('、') : '项目简介',
+          note: '',
+          baseState: a.state || 'pending',
+          isLocal: true,
+        }
+      })
   const local = demoStore.recommendRequests.map((r) => ({
     id: r.id,
     title: r.caseTitle,
@@ -77,7 +104,8 @@ const myRecommendations = computed(() => {
       isLocal: false,
     },
   ]
-  return [...local, ...demo].map((r) => {
+  const base = fromBackend.length ? fromBackend : [...local, ...demo]
+  return base.map((r) => {
     const runtime = teacherStore.recommendStates[r.id]
     const state = runtime?.state || r.baseState
     return {
@@ -91,6 +119,11 @@ const myRecommendations = computed(() => {
     }
   })
 })
+
+/** 后端不可达的提示 */
+const authError = computed(() => authApi.error.value)
+
+onMounted(() => authApi.load())
 
 /* ---------- 状态流转条（§6.3.3） ---------- */
 const flowPath = recommendFlowOrder
@@ -150,6 +183,16 @@ function withdraw(rec) {
 
 <template>
   <section class="subpage">
+
+    <!-- 后端不可达时退回静态示例数据 —— 必须说清楚，否则用户以为看到的是真实数据 -->
+    <div v-if="authError" class="page-callout">
+      <AppIcon name="i-info" />
+      <div>
+        当前展示的是<strong>内置示例内容</strong> —— 后端未连接，读取失败：{{ authError }}。
+        启动本机后端后，本页会自动改为显示数据库中的真实内容。
+      </div>
+    </div>
+
     <div class="page-heading">
       <div>
         <div class="page-kicker">CASE RECOMMENDATION</div>

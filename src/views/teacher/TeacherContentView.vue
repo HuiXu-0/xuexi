@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AppIcon from '../../components/AppIcon.vue'
 import { authStore } from '../../stores/auth.js'
@@ -7,6 +7,7 @@ import { teacherStore, setNoticeState } from '../../stores/teacher.js'
 import { officialNotices } from '../../data/teacher.js'
 import { contentStates } from '../../data/dict.js'
 import { showToast } from '../../composables/useToast.js'
+import { useApiList } from '../../composables/useApiList.js'
 
 /**
  * 校级首页内容管理（设计书 §6.5）。
@@ -29,17 +30,35 @@ const hasContentAdmin = computed(() => authStore.role === 'admin' || authStore.c
  * 新建的通知存在 teacherStore.notices 里，必须一起并进来，
  * 否则保存后列表数量不变，用户会以为没保存成功。
  */
+const noticesApi = useApiList('/api/teacher/notices', { fallback: officialNotices })
+
 const notices = computed(() => {
   const runtime = teacherStore.notices || {}
-  const merged = officialNotices.map((n) => ({ ...n, ...(runtime[n.id] || {}) }))
-  /* 新建的（id 不在静态列表里的）追加在后面 */
-  const staticIds = new Set(officialNotices.map((n) => n.id))
-  const created = Object.values(runtime).filter((n) => !staticIds.has(n.id))
+  const base = noticesApi.error.value ? noticesApi.fallbackItems() : noticesApi.items.value
+  const merged = base.map((n) => ({ ...n, ...(runtime[n.id] || {}) }))
+  /* 新建的（id 不在列表里的）追加在后面 */
+  const known = new Set(base.map((n) => n.id))
+  const created = Object.values(runtime).filter((n) => !known.has(n.id))
   return [...merged, ...created].map((n) => ({
     ...n,
     stateMeta: contentStates[n.state] || contentStates.draft,
-    changes: n.changes || [],
+    changes: Array.isArray(n.changes) ? n.changes : [],
   }))
+})
+
+/**
+ * 后端不可达的提示。
+ */
+const noticesError = computed(() => noticesApi.error.value)
+
+/**
+ * 只有被授予校级内容管理权限的账号才拉校级通知。
+ *
+ * 早前是无条件拉 —— 页面对没权限的人显示「你没有校级内容管理权限」，
+ * 可数据其实已经到浏览器里了。界面拦住了、接口也拦住了才叫权限。
+ */
+onMounted(() => {
+  if (hasContentAdmin.value) noticesApi.load()
 })
 
 /* ---------- 新建 / 编辑 ---------- */
@@ -183,6 +202,16 @@ const previewMode = ref('desktop')
 
 <template>
   <section class="subpage">
+
+    <!-- 后端不可达时退回静态示例数据 —— 必须说清楚，否则用户以为看到的是真实数据 -->
+    <div v-if="noticesError" class="page-callout">
+      <AppIcon name="i-info" />
+      <div>
+        当前展示的是<strong>内置示例内容</strong> —— 后端未连接，读取失败：{{ noticesError }}。
+        启动本机后端后，本页会自动改为显示数据库中的真实内容。
+      </div>
+    </div>
+
     <div class="page-heading">
       <div>
         <div class="page-kicker">OFFICIAL NOTICE</div>
