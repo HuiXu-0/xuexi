@@ -145,9 +145,13 @@ def test_groups_endpoint_returns_db_groups(client, db, seeded):
 
 
 def test_notices_endpoint_returns_db_notices(client, db, seeded):
-    """通知接口：changes 要是数组（库里存的是 JSON 文本）。"""
+    """通知接口：changes 要是数组（库里存的是 JSON 文本）。
+
+    用**管理员**账号调 —— 校级通知属于学校正式发布内容（§6.5），
+    只有 `content_admin` 能力位（或管理员）能看。普通教师看那条另有一条断言。
+    """
     _seed_teacher_data(db)
-    r = client.get("/api/teacher/notices", headers=_login(client, seeded, "teacher"))
+    r = client.get("/api/teacher/notices", headers=_login(client, seeded, "admin"))
     assert r.status_code == 200, r.text
     items = r.json()["items"]
     n = next(x for x in items if x["id"] == "NT-TEST")
@@ -156,6 +160,18 @@ def test_notices_endpoint_returns_db_notices(client, db, seeded):
     assert n["pinned"] is True
     assert isinstance(n["changes"], list), f"changes 应为数组，实际 {type(n['changes'])}"
     assert n["changes"][0]["action"] == "发布"
+
+
+def test_teacher_without_content_admin_cannot_read_notices(client, db, seeded):
+    """普通教师读不到校级通知。
+
+    早前这个接口只校验「是不是教师」—— 于是普通教师能拉到校级通知，
+    而同一个页面对他明明显示着「你没有校级内容管理权限」。
+    界面拦住了、接口没拦住，那条路是通的。
+    """
+    _seed_teacher_data(db)
+    r = client.get("/api/teacher/notices", headers=_login(client, seeded, "teacher"))
+    assert r.status_code == 403, f"普通教师读校级通知应被拒，实际 {r.status_code}"
 
 
 def test_questions_endpoint_returns_db_questions(client, db, seeded):
