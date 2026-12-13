@@ -33,6 +33,10 @@ jobs:
       - name: 安装依赖
         run: npm ci
 
+      # npm run build 里含 check:all：路由 / 资源 / 前后端契约 / 受控词表
+      # 四道自检。它们此前只是「手动跑」，所以「审计 action 命名不一致」
+      # 「契约检查对论坛页一刀切」这类问题拖到很晚才被发现 ——
+      # 现在构建不过就发不出去。
       - name: 构建站点
         run: npm run build
         env:
@@ -44,9 +48,60 @@ jobs:
         with:
           path: dist
 
+  backend:
+    name: 后端测试
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: campus_platform_test
+          MYSQL_USER: campus
+          MYSQL_PASSWORD: campus_pwd
+        ports:
+          - "3306:3306"
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: 安装后端依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e "backend[dev]"
+
+      # schema.sql 里 `USE campus_platform` 是写死的（开发库），
+      # 测试要用独立的 campus_platform_test。
+      # 整体替换而不是只改 USE —— CREATE DATABASE 那句是三行的，
+      # 只改第一行会把后两行漏成语法错误。
+      - name: 建测试库并导入表结构
+        run: |
+          sed 's/campus_platform/campus_platform_test/g' backend/scripts/schema.sql \
+            | mysql -h 127.0.0.1 -P 3306 -u root -proot
+
+      # CI 环境下 MySQL 不可用会**失败**而不是跳过（conftest 里改了），
+      # 免得「全部跳过」被当成「测试通过」。
+      - name: 跑后端测试
+        working-directory: backend
+        env:
+          DATABASE_URL: mysql+pymysql://campus:campus_pwd@127.0.0.1:3306/campus_platform_test?charset=utf8mb4
+          SECRET_KEY: ci-secret-key-not-for-production
+          APP_ENV: test
+        run: python -m pytest tests/ -q --no-header -p no:cacheprovider
+
   deploy:
     name: 部署
-    needs: build
+    needs: [build, backend]
     runs-on: ubuntu-latest
     environment:
       name: github-pages
