@@ -20,6 +20,7 @@ from app.api.v1 import (
     admin_views,
     auth,
     forum,
+    forum_actions,
     learning,
     llm_providers,
     moderation,
@@ -40,6 +41,28 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     """应用启动/关闭。"""
     logger.info("后端启动 · env=%s", settings.app_env)
+
+    # 补齐新增列。
+    #
+    # schema.sql 的 `CREATE TABLE IF NOT EXISTS` 不会给**已存在的表**补列，
+    # 所以开发库比 schema.sql 少列时会报 Unknown column（M7 的建小组 500
+    # 就是这么来的）。这里在启动时兜一次底。
+    #
+    # 补列失败不阻断启动 —— 数据库连不上时后端应该起来、报清楚的错，
+    # 而不是整个进程起不来。
+    try:
+        from app.core.db import SessionLocal, ensure_columns
+
+        db = SessionLocal()
+        try:
+            added = ensure_columns(db)
+            if added:
+                logger.info("已补齐列：%s", "、".join(added))
+        finally:
+            db.close()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("补列未执行（不阻断启动）：%s", exc)
+
     yield
     logger.info("后端关闭")
 
@@ -80,6 +103,7 @@ app.add_middleware(
 app.include_router(auth.router)
 app.include_router(resources.router)
 app.include_router(forum.router)
+app.include_router(forum_actions.router)
 app.include_router(search.router)
 app.include_router(teacher_views.router)
 app.include_router(moderation.router)

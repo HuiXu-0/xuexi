@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Generator
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.core.config import get_settings
@@ -20,6 +20,59 @@ from app.core.config import get_settings
 
 class Base(DeclarativeBase):
     """所有 ORM 模型的基类。"""
+
+
+# ══════════════════════════════════════════════════════════════
+# 补列
+# ══════════════════════════════════════════════════════════════
+# **为什么需要这里**
+#
+# `schema.sql` 用的是 `CREATE TABLE IF NOT EXISTS` ——
+# 它对**已存在的表不会补列**。于是新加的字段在「新建的库」里没问题
+# （CI 的测试库就是新建的），在「跑了很久的开发库」里却根本不存在，
+# 报 Unknown column。
+#
+# 这个坑踩过两次：
+#   - forum_groups 的 goal / tags / icon / scope_text（M6 加的）
+#   - forum_groups 的 invite_code（M7 加的，建小组直接 500）
+#
+# 所以规矩是：**凡是在已有表上加列，都必须在这里登记一行**，
+# 应用启动时自动补齐，种子脚本也调同一个函数 —— 两处清单不会跑偏。
+COLUMN_ADDITIONS: list[tuple[str, str, str]] = [
+    ("forum_groups", "goal", "TEXT NULL"),
+    ("forum_groups", "tags", "TEXT NULL"),
+    ("forum_groups", "icon", "VARCHAR(64) NULL"),
+    ("forum_groups", "scope_text", "TEXT NULL"),
+    ("forum_groups", "invite_code", "VARCHAR(32) NULL"),
+    (
+        "forum_groups",
+        "updated_at",
+        "DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP",
+    ),
+]
+
+
+def ensure_columns(db: Session) -> list[str]:
+    """幂等地补齐新增列，返回实际补上的列（`表.列` 形式）。
+
+    MySQL 不支持 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`，
+    所以先查 information_schema 再决定要不要 ALTER。
+    """
+    added: list[str] = []
+    for table, column, ddl in COLUMN_ADDITIONS:
+        found = db.execute(
+            text(
+                "SELECT COUNT(*) FROM information_schema.columns "
+                "WHERE table_schema = DATABASE() AND table_name = :t AND column_name = :c"
+            ),
+            {"t": table, "c": column},
+        ).scalar_one()
+        if not found:
+            db.execute(text(f"ALTER TABLE `{table}` ADD COLUMN `{column}` {ddl}"))
+            added.append(f"{table}.{column}")
+    if added:
+        db.commit()
+    return added
 
 
 _settings = get_settings()

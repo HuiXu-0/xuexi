@@ -47,6 +47,7 @@ from app.models.resources import (
     ResourceProjectCase,
     ResourceTag,
     Tag,
+    ForumGroupMember,
 )
 from app.models.teacher_ops import (
     ForumJoinRequest,
@@ -65,6 +66,7 @@ from app.models.users import (
 )
 
 __all__ = [
+    "ForumGroupMember",
     "ForumJoinRequest",
     "ResourceCaseAuthorization",
     "TeacherNotice",

@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref, computed } from 'vue'
+import { onMounted, ref, computed, watch, watchEffect } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import EmptyState from '../components/EmptyState.vue'
 import { forumGroupFilters, forumGroups, forumPostsSeed, forumRules } from '../data/pages.js'
@@ -8,6 +8,8 @@ import { showToast } from '../composables/useToast.js'
 import { openCreateForm } from '../composables/useModal.js'
 import { createSchemas } from '../data/createSchemas.js'
 import { useApiList } from '../composables/useApiList.js'
+import { apiFetch } from '../services/api.js'
+import { forumBus, bumpForumData } from '../stores/forumBus.js'
 import { mapForumGroup, mapForumPost, mergeByTitle } from '../services/resourceCard.js'
 
 const groupFilter = ref('all')
@@ -32,6 +34,20 @@ onMounted(() => {
   loadGroups()
   loadPosts()
 })
+
+/**
+ * 别的组件（创建小组、发帖、加入小组）改了数据 → 重新拉列表。
+ *
+ * 提交入口在全局的 `stores/createActions.js`，列表在这里 ——
+ * 两边互相拿不到引用，所以用 `forumBus` 的版本号做信号。
+ */
+watch(
+  () => forumBus.dataVersion,
+  () => {
+    loadGroups()
+    loadPosts()
+  }
+)
 
 const allGroups = computed(() => {
   const local = [
@@ -105,17 +121,39 @@ const visiblePosts = computed(() => {
   )
 })
 
-function onJoin(group) {
-  const mode = group.joinMode
-  const { joined, joinedLabel } = toggleJoin(group.title, mode)
-  showToast(
-    joined
-      ? mode === '申请'
-        ? `已记录本地演示申请：${group.title}`
-        : `已记录本地演示加入：${group.title}`
-      : `已撤销本地演示加入状态：${group.title}`
-  )
-  void joinedLabel
+/**
+ * 加入小组。
+ *
+ * 早前只是往 demoStore 里翻个标记 —— 刷新就没了，服务器上的成员数也没动。
+ * 现在真的调后端，由后端按小组的加入方式分流：
+ *   open    → 直接加入
+ *   approve → 提交申请，等管理者审批
+ *   invite  → 需要邀请码
+ */
+async function onJoin(group) {
+  const groupId = group.groupId || ''
+  /* 本地演示小组没有真实 id，只能记在本地 */
+  if (!groupId) {
+    const { joined, joinedLabel } = toggleJoin(group.title, group.joinMode)
+    showToast(
+      joined
+        ? `已记录本地演示加入：${group.title}`
+        : `已撤销本地演示加入状态：${group.title}`
+    )
+    void joinedLabel
+    return
+  }
+
+  try {
+    const res = await apiFetch(`/api/forum/groups/${groupId}/members`, {
+      method: 'POST',
+      body: { reason: '' },
+    })
+    bumpForumData()
+    showToast(res.message || '已加入小组。')
+  } catch (err) {
+    showToast(`加入失败：${err?.message || '后端不可达'}`)
+  }
 }
 
 /** 空状态的操作：清掉筛选与关键词，回到完整列表 */
@@ -125,9 +163,35 @@ function resetGroupFilter() {
   showToast('已清除筛选条件，显示全部学习小组。')
 }
 
-/** 空状态的操作：直接打开发布讨论表单 */
+/**
+ * 发帖表单的动态 schema ——「所属小组」的选项来自后端的真实小组列表。
+ *
+ * 早前这里写死了三个（嵌入式 / 编程基础 / 项目实践），于是新建的小组
+ * 在表单里根本选不到。
+ *
+ * 注意：论坛页工具栏上的「发布讨论」按钮走的是 App.vue 的**全局委托**，
+ * 不经过这里 —— 所以动态 schema 同时挂到 `forumBus.postSchema`，
+ * 由全局委托取用（否则那条主路径还用着写死的选项）。
+ */
+function buildPostSchema() {
+  const base = createSchemas.post
+  const options = [
+    ['', '不指定小组（站内讨论）'],
+    ...allGroups.value.filter((g) => g.groupId).map((g) => [g.groupId, g.title]),
+  ]
+  return {
+    ...base,
+    fields: base.fields.map((f) => (f.name === 'group' ? { ...f, options } : f)),
+  }
+}
+
+/* 小组列表变化 → 更新动态 schema */
+watchEffect(() => {
+  forumBus.postSchema = buildPostSchema()
+})
+
 function openCreatePost(event) {
-  openCreateForm('post', createSchemas, event)
+  openCreateForm('post', { post: buildPostSchema() }, event)
 }
 </script>
 

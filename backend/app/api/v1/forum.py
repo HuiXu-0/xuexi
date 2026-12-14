@@ -22,11 +22,11 @@ import json
 from typing import Any
 
 from fastapi import APIRouter, Query
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import CurrentUser, DbSession
-from app.models.resources import ForumGroup, ForumPost
+from app.models.resources import ForumGroup, ForumGroupMember, ForumPost
 
 router = APIRouter(prefix="/api/forum", tags=["forum"])
 
@@ -63,7 +63,7 @@ def _visible_to(ctx) -> tuple[str, ...]:
 def list_groups(ctx: CurrentUser, db: DbSession) -> dict[str, Any]:
     """学习小组列表。"""
     visibilities = _visible_to(ctx)
-    rows = db.execute(
+    query = (
         select(ForumGroup)
         .where(
             ForumGroup.visibility.in_(visibilities),
@@ -71,7 +71,22 @@ def list_groups(ctx: CurrentUser, db: DbSession) -> dict[str, Any]:
         )
         .order_by(ForumGroup.member_count.desc(), ForumGroup.created_at.desc())
         .limit(100)
-    ).scalars().all()
+    )
+
+    if ctx.user_id:
+        # `private` 的小组只有成员能看到。
+        #
+        # 早前只按 visibility 过滤（public/campus/members），于是连
+        # **创建者自己**都看不到自己建的小组 —— 小组凭空从列表里消失，
+        # 用户会以为没建成功。
+        member_groups = select(ForumGroupMember.group_id).where(
+            ForumGroupMember.user_id == ctx.user_id
+        )
+        query = query.where(
+            or_(ForumGroup.visibility != "private", ForumGroup.id.in_(member_groups))
+        )
+
+    rows = db.execute(query).scalars().all()
 
     items = [
         {

@@ -29,6 +29,8 @@ function inferAuditType(action = '') {
   if (action.startsWith('group.')) return 'work'
   // 案例展示范围的确认（§6.3.3）—— 属于内容治理
   if (action.startsWith('case.')) return 'content'
+  // 论坛：建小组 / 加入 / 发帖 / 回帖 —— 属于内容治理
+  if (action.startsWith('forum.')) return 'content'
   return 'work'
 }
 

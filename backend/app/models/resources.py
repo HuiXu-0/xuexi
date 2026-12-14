@@ -228,6 +228,8 @@ class ForumGroup(Base):
     # visibility 是受控词表（private/campus/members/public），
     # 把这段描述塞进去会污染词表，所以单开一列。
     scope_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # 「仅邀请」加入模式的邀请码。开放加入 / 需审批 / 按课程开放都用不到。
+    invite_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, default=datetime.now, onupdate=datetime.now
     )
@@ -252,6 +254,56 @@ class ForumPost(Base):
     kind: Mapped[str | None] = mapped_column(String(32), nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="published")
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.now)
+
+
+class ForumGroupMember(Base):
+    """小组成员关系。
+
+    ## 为什么必须有这张表
+
+    在它之前，「小组成员」只是一个数字 —— `forum_groups.member_count`。
+    没有成员关系，就没法回答这几个问题：
+
+        - 这个人在不在这个小组里？（发帖要不要校验）
+        - 谁是这个小组的管理者？（谁能改小组、谁能审批加入申请）
+        - 这个小组都有谁？（成员列表）
+
+    于是「加入小组」「申请加入」全都只能写浏览器内存。
+
+    ## 与 forum_join_requests 的分工
+
+    - `forum_group_members` —— **已加入**的成员（role: owner / co_manager / member）
+    - `forum_join_requests` —— 加入**申请**（pending / approved / rejected）
+
+    申请通过后才写进本表。一张表不分「申请中」和「已加入」，
+    将来查「我的小组」时就得记得排除掉 pending 的那些 —— 容易漏。
+
+    ## id 的取法
+
+    `group_id:user_id` 组合成主键，天然防重复加入
+    （同一对只能有一条 —— 想重复加入就退出再加入，删掉旧行即可）。
+    """
+
+    __tablename__ = "forum_group_members"
+
+    id: Mapped[str] = mapped_column(String(96), primary_key=True)
+    group_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("forum_groups.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    # owner（创建者）/ co_manager（共同管理员）/ member（普通成员）
+    role: Mapped[str] = mapped_column(String(32), nullable=False, default="member")
+    joined_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=datetime.now
+    )
+
+    __table_args__ = (
+        UniqueConstraint("group_id", "user_id", name="uq_group_member"),
+        Index("ix_members_user", "user_id"),
+        Index("ix_members_group", "group_id"),
+    )
 
 
 class Category(Base):

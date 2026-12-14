@@ -88,6 +88,7 @@ from app.models.resources import (  # noqa: E402
     Category,
     ForumGroup,
     ForumPost,
+        ForumGroupMember,
     Resource,
     ResourceCompetition,
     ResourceExternal,
@@ -654,8 +655,29 @@ def seed_content(db) -> None:
                     ["提问时贴出复现步骤", "资源分享需注明来源", "禁止发布与主题无关的推广"],
                     ensure_ascii=False,
                 ),
-                member_count=len(group.get("tags", [])) * 6 + 4,
+                # 与 forum_group_members 里的真实成员数保持一致（见下方成员写入）
+                member_count=2,
                 created_at=datetime.now(),
+            )
+        )
+        # 成员关系：创建者是 owner，再加一个学生成员。
+        # 成员数与上面的 member_count 保持一致（2 人）。
+        db.add(
+            ForumGroupMember(
+                id=f"{gid}:u_teacher",
+                group_id=gid,
+                user_id="u_teacher",
+                role="owner",
+                joined_at=datetime.now(),
+            )
+        )
+        db.add(
+            ForumGroupMember(
+                id=f"{gid}:u_student",
+                group_id=gid,
+                user_id="u_student",
+                role="member",
+                joined_at=datetime.now(),
             )
         )
 
@@ -675,6 +697,7 @@ def seed_content(db) -> None:
         )
 
     db.flush()
+
 
     # ── 审核规则（确定性 + 语义）──
     rules = [

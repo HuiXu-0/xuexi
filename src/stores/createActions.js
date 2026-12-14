@@ -4,6 +4,7 @@ import { authStore } from './auth.js'
 import { apiFetch } from '../services/api.js'
 import { AGENT_KEYS, AGENT_STATUS, runAgent } from '../services/agentRuntime.js'
 import { showToast } from '../composables/useToast.js'
+import { bumpForumData } from './forumBus.js'
 
 function normalizeVisibility(raw) {
   if (raw === 'personal' || raw === 'private') return 'private'
@@ -81,29 +82,90 @@ async function submitResourceAndModerate({
   }
 }
 
-export function addDemoGroup(values, origin) {
-  demoStore.groups.unshift({ ...values, origin })
-  router.push({ name: 'forum' })
-  showToast('已创建本地演示小组；真实平台还需校验创建权限与可见范围。')
+/**
+ * 创建学习小组。
+ *
+ * 早前这里只往 demoStore 里塞一条 —— 浏览器内存里改一改就没了，
+ * 服务器上根本没有这个小组，别的用户也看不到。现在真的调后端：
+ *
+ *     POST /api/forum/groups
+ *
+ * 后端不可达时退回本地演示，并**明确说明没有保存到服务器** ——
+ * 演示体验不中断，但不能让人以为已经建好了。
+ */
+export async function addDemoGroup(values, origin) {
+  try {
+    const created = await apiFetch('/api/forum/groups', {
+      method: 'POST',
+      body: {
+        title: values.title,
+        description: values.description || values.goal || '',
+        goal: values.goal || '',
+        category: values.category || '',
+        tags: values.category ? [values.category] : [],
+        join_policy: values.joinMode || 'approve',
+        visibility: normalizeVisibility(values.visibility),
+      },
+    })
+    demoStore.groups.unshift({ ...values, origin, id: created.group_id })
+    bumpForumData()
+    router.push({ name: 'forum' })
+    showToast(created.message || '小组已创建，你是该小组的管理者。')
+  } catch (err) {
+    demoStore.groups.unshift({ ...values, origin })
+    router.push({ name: 'forum' })
+    showToast(
+      `小组未保存到服务器（${err?.message || '后端不可达'}），当前仅是本地演示，刷新即失效。`
+    )
+  }
 }
 
+/**
+ * 发布论坛讨论。
+ *
+ * 早前是「先塞本地、再送审核」—— 送审用的 content_id 是本地编的
+ * `local_post_xxx`，服务器上并没有对应的帖子。现在先落库拿到真的
+ * post_id，再用它送审。
+ */
 export async function addDemoPost(values) {
-  demoStore.posts.unshift(values)
-  router.push({ name: 'forum' })
   try {
-    const modEnv = await runAgent(AGENT_KEYS.moderation, {
-      content_type: 'forum_post',
-      content_id: `local_post_${Date.now()}`,
-      content_version: 1,
-      snapshot: { title: values.title, body: values.content || '' },
+    const created = await apiFetch('/api/forum/posts', {
+      method: 'POST',
+      body: {
+        title: values.title,
+        body: values.content || '',
+        group_id: values.group || null,
+        kind: values.kind || 'discussion',
+      },
     })
-    const caseId = modEnv?.data?.case_id || ''
-    if (caseId) {
-      showToast(`讨论已送入审核初筛（案件 ${caseId}，建议：${modEnv?.data?.decision || 'REVIEW'}）。`)
-      return
-    }
-  } catch (_) {}
-  showToast('已添加本地演示讨论；后端审核未连接。')
+    demoStore.posts.unshift(values)
+    bumpForumData()
+    router.push({ name: 'forum' })
+
+    /* 送入审核初筛（审核 Agent 不可用不影响发布本身） */
+    try {
+      const modEnv = await runAgent(AGENT_KEYS.moderation, {
+        content_type: 'forum_post',
+        content_id: created.post_id,
+        content_version: 1,
+        snapshot: { title: values.title, body: values.content || '' },
+      })
+      const caseId = modEnv?.data?.case_id || ''
+      if (caseId) {
+        showToast(
+          `讨论已发布并送入审核初筛（案件 ${caseId}，建议：${modEnv?.data?.decision || 'REVIEW'}）。`
+        )
+        return
+      }
+    } catch (_) {}
+    showToast('讨论已发布。')
+  } catch (err) {
+    demoStore.posts.unshift(values)
+    router.push({ name: 'forum' })
+    showToast(
+      `讨论未保存到服务器（${err?.message || '后端不可达'}），当前仅是本地演示，刷新即失效。`
+    )
+  }
 }
 
 export function addDemoNote(values) {

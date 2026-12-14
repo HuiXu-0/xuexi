@@ -223,6 +223,7 @@ CREATE TABLE IF NOT EXISTS forum_groups (
   tags         TEXT         NULL,
   icon         VARCHAR(64)  NULL,
   scope_text   TEXT         NULL,
+  invite_code VARCHAR(32)  NULL,
   updated_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
@@ -245,6 +246,26 @@ CREATE TABLE IF NOT EXISTS forum_posts (
   KEY ix_forum_posts_author (author_id),
   CONSTRAINT fk_forum_posts_group FOREIGN KEY (group_id) REFERENCES forum_groups(id) ON DELETE CASCADE,
   CONSTRAINT fk_forum_posts_author FOREIGN KEY (author_id) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 小组成员关系。
+-- 在它之前「成员」只是一个数字（forum_groups.member_count），
+-- 没有它就答不了「这个人在不在这个小组里」「谁是这个小组的管理者」。
+--
+-- 与 forum_join_requests 的分工：
+--   本表 = 已加入的成员；forum_join_requests = 加入申请（申请通过后才写进本表）。
+CREATE TABLE IF NOT EXISTS forum_group_members (
+  id        VARCHAR(96) NOT NULL,
+  group_id  VARCHAR(64) NOT NULL,
+  user_id   VARCHAR(64) NOT NULL,
+  role      VARCHAR(32) NOT NULL DEFAULT 'member',
+  joined_at DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_group_member (group_id, user_id),
+  KEY ix_members_user (user_id),
+  KEY ix_members_group (group_id),
+  CONSTRAINT fk_members_group FOREIGN KEY (group_id) REFERENCES forum_groups(id) ON DELETE CASCADE,
+  CONSTRAINT fk_members_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS categories (

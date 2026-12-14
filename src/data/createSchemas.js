@@ -17,8 +17,8 @@ export const createSchemas = {
       { name: 'title', label: '小组名称', placeholder: '例如：算法与编程共学小组', required: true },
       { name: 'description', label: '小组目标与简介', type: 'textarea', placeholder: '说明学习目标、活动形式或适合人群', required: true },
       { name: 'category', label: '技术方向', placeholder: '例如：算法 / Python / 嵌入式' },
-      { name: 'joinMode', label: '加入方式', type: 'select', options: [['open', '开放加入'], ['apply', '申请加入'], ['invite', '邀请加入']] },
-      { name: 'visibility', label: '内容可见范围', type: 'select', options: [['public', '公开'], ['campus', '校内可见'], ['members', '成员可见']] },
+      { name: 'joinMode', label: '加入方式', type: 'select', options: [['open', '开放加入'], ['approve', '申请加入'], ['invite', '邀请加入'], ['course', '按课程开放']] },
+      { name: 'visibility', label: '内容可见范围', type: 'select', options: [['campus', '校内可见'], ['members', '成员可见'], ['private', '仅成员可见'], ['public', '公开']] },
     ],
   },
   teacherGroup: {
@@ -29,8 +29,8 @@ export const createSchemas = {
       { name: 'title', label: '小组名称', placeholder: '例如：课程项目实践小组', required: true },
       { name: 'description', label: '学习目标与简介', type: 'textarea', placeholder: '填写课程主题、学习目标和活动安排', required: true },
       { name: 'category', label: '课程或技术方向', placeholder: '例如：课程项目 / 人工智能' },
-      { name: 'joinMode', label: '加入方式', type: 'select', options: [['open', '开放加入'], ['apply', '申请加入'], ['invite', '邀请加入']] },
-      { name: 'visibility', label: '内容可见范围', type: 'select', options: [['campus', '校内可见'], ['members', '成员可见'], ['public', '公开']] },
+      { name: 'joinMode', label: '加入方式', type: 'select', options: [['open', '开放加入'], ['approve', '申请加入'], ['invite', '邀请加入'], ['course', '按课程开放']] },
+      { name: 'visibility', label: '内容可见范围', type: 'select', options: [['campus', '校内可见'], ['members', '成员可见'], ['private', '仅成员可见'], ['public', '公开']] },
     ],
   },
   post: {

@@ -42,6 +42,7 @@ from sqlalchemy.orm import Session  # noqa: E402
 
 from app.models.resources import (  # noqa: E402
     ForumGroup,
+    ForumGroupMember,
     Resource,
     ResourceExternal,
     ResourceProjectCase,
@@ -92,37 +93,17 @@ def _date(value: str | None) -> datetime | None:
 # ══════════════════════════════════════════════════════════════
 # 补列
 # ══════════════════════════════════════════════════════════════
-_COLUMN_ADDITIONS = [
-    ("forum_groups", "goal", "TEXT NULL"),
-    ("forum_groups", "tags", "TEXT NULL"),
-    ("forum_groups", "icon", "VARCHAR(64) NULL"),
-    ("forum_groups", "scope_text", "TEXT NULL"),
-    (
-        "forum_groups",
-        "updated_at",
-        "DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP",
-    ),
-]
-
-
 def migrate_columns(db: Session) -> None:
     """幂等地补齐新增列。
 
-    MySQL 不支持 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`，
-    所以先查 information_schema 再决定要不要 ALTER。
+    清单统一放在 `app.core.db.COLUMN_ADDITIONS` ——
+    应用启动时也会调同一份，两处不会跑偏。
     """
-    for table, column, ddl in _COLUMN_ADDITIONS:
-        found = db.execute(
-            text(
-                "SELECT COUNT(*) FROM information_schema.columns "
-                "WHERE table_schema = DATABASE() AND table_name = :t AND column_name = :c"
-            ),
-            {"t": table, "c": column},
-        ).scalar_one()
-        if not found:
-            db.execute(text(f"ALTER TABLE `{table}` ADD COLUMN `{column}` {ddl}"))
-            print(f"    · 新增列 {table}.{column}")
-    db.commit()
+    from app.core.db import ensure_columns
+
+    added = ensure_columns(db)
+    for item in added:
+        print(f"    · 新增列 {item}")
 
 
 # ══════════════════════════════════════════════════════════════
@@ -159,9 +140,30 @@ def seed_teacher_data(db: Session) -> None:
                 status=g.get("status", "active"),
                 channels=json.dumps(g.get("channels", []), ensure_ascii=False),
                 rules=json.dumps(g.get("rules", []), ensure_ascii=False),
-                member_count=int(g.get("members", 0)),
+                # 与真实成员数一致（下面会写两条成员关系）
+                member_count=2,
                 created_at=datetime.now(),
                 updated_at=datetime.now(),
+            )
+        )
+        # 成员关系：创建者是 owner，再加一个学生成员。
+        # 成员数与上面的 member_count 保持一致（2 人）。
+        db.add(
+            ForumGroupMember(
+                id=f"{gid}:u_teacher",
+                group_id=gid,
+                user_id="u_teacher",
+                role="owner",
+                joined_at=datetime.now(),
+            )
+        )
+        db.add(
+            ForumGroupMember(
+                id=f"{gid}:u_student",
+                group_id=gid,
+                user_id="u_student",
+                role="member",
+                joined_at=datetime.now(),
             )
         )
     db.flush()
