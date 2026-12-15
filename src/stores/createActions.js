@@ -245,11 +245,94 @@ export function addDemoCase(values) {
   })
 }
 
-export function addDemoRecommendation(values) {
-  demoStore.recommendations.unshift(values)
-  demoStore.teacherPendingCount += 1
-  router.push({ name: 'teacher' })
-  showToast('已建立本地推荐邀请；不会自动公开案例，仍需作者确认。')
+/**
+ * 发起案例推荐申请。
+ *
+ * 早前这里只往 demoStore 里塞一条 —— 浏览器内存里改一改就没了，
+ * 服务器上没有任何推荐记录，学生那边也收不到待确认的提示。
+ * 现在真的调后端：
+ *
+ *     POST /api/case-authorizations
+ *
+ * **发起推荐不等于内容已获授权**（§5.6.6）——
+ * 之后必须由案例作者逐项确认，才谈得上按范围展示。
+ */
+
+/**
+ * 拟展示内容（自由文本）→ 分项 key。
+ *
+ * 表单里「拟展示内容」是作者用中文写的（「项目简介、成果截图、技术路线」），
+ * 后端要的是受控的 8 类 key。认不出来的词直接忽略 ——
+ * 不认识的词不该让整个推荐申请失败。
+ */
+const SECTION_KEYWORDS = [
+  ['标题', 'summary'],
+  ['摘要', 'summary'],
+  ['简介', 'summary'],
+  ['封面', 'cover'],
+  ['图片', 'cover'],
+  ['截图', 'cover'],
+  ['视频', 'video'],
+  ['原理', 'detail'],
+  ['详解', 'detail'],
+  ['文档', 'doc'],
+  ['附件', 'doc'],
+  ['代码', 'code'],
+  ['源码', 'code'],
+  ['链接', 'code'],
+  ['联系方式', 'contact'],
+  ['成员', 'members'],
+  ['分工', 'members'],
+]
+
+function parseRequestedSections(text) {
+  const parts = String(text || '')
+    .split(/[,，、;；\n]/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  const sections = {}
+  for (const part of parts) {
+    for (const [word, key] of SECTION_KEYWORDS) {
+      if (part.includes(word)) {
+        /* 教师提的是「希望展示」，最终由作者逐项确认 → 一律 ask */
+        sections[key] = 'ask'
+        break
+      }
+    }
+  }
+  return sections
+}
+
+export async function addDemoRecommendation(values) {
+  const payload = {
+    case_id: values.title || values.caseId || '',
+    reason: values.reason || '',
+    scope: values.scope || 'campus',
+    sections: parseRequestedSections(values.fields),
+  }
+  try {
+    const created = await apiFetch('/api/case-authorizations', {
+      method: 'POST',
+      body: payload,
+    })
+    demoStore.recommendations.unshift({
+      ...values,
+      id: created.authorization_id,
+      caseId: created.case_id,
+      caseTitle: created.case_title,
+      state: 'pending',
+    })
+    demoStore.teacherPendingCount += 1
+    router.push({ name: 'teacher' })
+    showToast(created.message || '推荐申请已发出，等待案例作者确认展示范围。')
+  } catch (err) {
+    demoStore.recommendations.unshift(values)
+    demoStore.teacherPendingCount += 1
+    router.push({ name: 'teacher' })
+    showToast(
+      `推荐申请未保存到服务器（${err?.message || '后端不可达'}），当前仅本地演示，刷新即失效。`
+    )
+  }
 }
 
 /** ModalHost 表单提交时按 kind 分派 */

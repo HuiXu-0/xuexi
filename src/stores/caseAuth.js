@@ -99,8 +99,15 @@ export function createRecommendRequest({ caseId, caseTitle, teacher, reason, sec
  */
 export function confirmAuthorization(caseId, sections, decision = 'accepted') {
   const prev = getAuthorization(caseId)
-  const changed = Object.keys(sections).some((k) => prev.sections[k] !== sections[k])
-  const state = decision === 'rejected' ? 'rejected' : changed ? 'modified' : 'accepted'
+  /*
+   * 「已接受」还是「已接受并调整范围」，看**作者有没有明确关掉某些项**。
+   *
+   * 与后端 `case_authorizations.decide` 同一口径 ——
+   * 把待确认的项点成「公开」是**同意**推荐；
+   * 调整范围指的是作者把某些项藏起来（收紧）。
+   */
+  const tightened = Object.values(sections).some((v) => v === 'hidden')
+  const state = decision === 'rejected' ? 'rejected' : tightened ? 'modified' : 'accepted'
 
   demoStore.caseAuthorizations[caseId] = {
     state,

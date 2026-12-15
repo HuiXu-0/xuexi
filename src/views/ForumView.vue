@@ -10,6 +10,7 @@ import { createSchemas } from '../data/createSchemas.js'
 import { useApiList } from '../composables/useApiList.js'
 import { apiFetch } from '../services/api.js'
 import { forumBus, bumpForumData } from '../stores/forumBus.js'
+import { registerCreateSchema } from '../stores/createBus.js'
 import { mapForumGroup, mapForumPost, mergeByTitle } from '../services/resourceCard.js'
 
 const groupFilter = ref('all')
@@ -187,7 +188,7 @@ function buildPostSchema() {
 
 /* 小组列表变化 → 更新动态 schema */
 watchEffect(() => {
-  forumBus.postSchema = buildPostSchema()
+  registerCreateSchema('post', buildPostSchema())
 })
 
 function openCreatePost(event) {

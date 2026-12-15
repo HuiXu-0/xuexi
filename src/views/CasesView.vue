@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref, computed, watch } from 'vue'
+import { onMounted, ref, computed, watch, watchEffect } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import EmptyState from '../components/EmptyState.vue'
 import RelatedBlock from '../components/RelatedBlock.vue'
@@ -17,6 +17,9 @@ import {
   revokeAuthorization,
 } from '../stores/caseAuth.js'
 import { useApiList } from '../composables/useApiList.js'
+import { apiFetch } from '../services/api.js'
+import { registerCreateSchema } from '../stores/createBus.js'
+import { authStore } from '../stores/auth.js'
 import { mapResourceCard, mergeByTitle } from '../services/resourceCard.js'
 
 /** 分项公开状态的可选项 */
@@ -46,7 +49,22 @@ const {
   load: loadList,
 } = useApiList('/api/resources?resource_type=project_case&scope=published', { fallback: cases })
 
-onMounted(loadList)
+/**
+ * 我收到的推荐申请（案例作者视角）。
+ *
+ * §6.3.3：「平台应保存学生对具体展示范围的确认记录。」——
+ * 这些记录必须来自服务器，不能只活在某个人的浏览器内存里。
+ */
+const {
+  items: authItems,
+  error: authListError,
+  load: loadAuths,
+} = useApiList('/api/case-authorizations/mine', { fallback: [] })
+
+onMounted(() => {
+  loadList()
+  loadAuths()
+})
 
 const allCases = computed(() => {
   const local = [
@@ -105,12 +123,91 @@ function openCreateCase(event) {
   openCreateForm('case', createSchemas, event)
 }
 
+/**
+ * 推荐表单的动态 schema ——「项目名称」改成**从已发布案例里选**。
+ *
+ * 早前是让用户手填项目名称和作者，于是：
+ *   - 名字填错就找不到对应的案例
+ *   - 作者名只是个文本，没有 student_id，授权记录挂不到人身上
+ * 改成下拉选择后，提交的是真实的 case_id，
+ * 授权记录能准确地落到案例作者名下。
+ */
+function buildRecommendSchema() {
+  const base = createSchemas.recommendation
+  const options = (allCases.value || [])
+    .filter((c) => c.id)
+    .map((c) => [c.id, c.title || c.name || c.id])
+  return {
+    ...base,
+    fields: base.fields.map((f) => {
+      if (f.name === 'title') {
+        return { ...f, type: 'select', label: '选择项目案例', options, required: true }
+      }
+      if (f.name === 'author') {
+        /* 作者由案例决定，不再手填 */
+        return { ...f, type: 'hidden', required: false, default: '' }
+      }
+      return f
+    }),
+  }
+}
+
+watchEffect(() => {
+  registerCreateSchema('recommendation', buildRecommendSchema())
+})
+
+/** 能不能发起推荐（教师 / 管理员） */
+const canRecommend = computed(() => authStore.role === 'teacher' || authStore.role === 'admin')
+
 /* ---------- 分项公开与推荐授权（设计书 §5.6.5 / §5.6.6） ---------- */
 
 const selectedCaseId = ref('')
 
-/** 读取某案例的授权状态 */
+/** 后端授权记录：case_id → 记录 */
+const authMap = computed(() => {
+  const map = {}
+  for (const a of authItems.value || []) {
+    /*
+     * 列表按 `updated_at desc` 排（最新的在前），所以**只填第一次遇到的**。
+     *
+     * 早前是无条件 `map[a.case_id] = a` —— 那会把 map 里留成**最旧**的那条：
+     * 一个案例可能有多条记录（推荐过两次、被确认过），
+     * 页面显示的状态于是比实际旧，点「接受」会拿到已处理的记录 → 409。
+     */
+    if (!map[a.case_id]) map[a.case_id] = a
+  }
+  return map
+})
+
+/** 默认授权状态：未发起推荐，8 类内容全部「待作者确认」 */
+function defaultAuth(caseId) {
+  return {
+    id: '',
+    case_id: caseId,
+    state: 'none',
+    sections: Object.fromEntries(caseSections.map((s) => [s.key, s.def])),
+    note: '',
+    updatedAt: '',
+  }
+}
+
+/**
+ * 读取某案例的授权状态。
+ *
+ * 后端优先；后端不可达时退回本地的 demoStore（演示态）。
+ */
 function authOf(caseId) {
+  if (!authListError.value) {
+    const remote = authMap.value[caseId]
+    if (remote) {
+      return {
+        ...remote,
+        sections: remote.sections || {},
+        updatedAt: remote.updated_at || remote.updatedAt || '',
+      }
+    }
+    return defaultAuth(caseId)
+  }
   return getAuthorization(caseId)
 }
 
@@ -138,26 +235,89 @@ watch(
   { immediate: true }
 )
 
-function onAcceptAuth() {
+/**
+ * 接受推荐。
+ *
+ * **决定权在案例作者手里**（§6.3.3）—— 后端会校验调用者是不是作者本人，
+ * 教师也代确认不了。
+ */
+async function onAcceptAuth() {
   if (!pendingCase.value) return
-  const result = confirmAuthorization(pendingCase.value.id, draftSections.value, 'accepted')
-  showToast(
-    result.state === 'modified'
-      ? '已接受推荐，并按你调整后的范围公开。'
-      : '已接受推荐，内容将按批准范围展示。'
-  )
+  const auth = authOf(pendingCase.value.id)
+  if (!auth.id) {
+    showToast('该案例没有待确认的推荐申请。')
+    return
+  }
+  if (authListError.value) {
+    /* 后端不可达 → 退回本地演示，并说明没有保存到服务器 */
+    const result = confirmAuthorization(pendingCase.value.id, draftSections.value, 'accepted')
+    showToast(
+      `未保存到服务器（后端不可达），当前仅本地演示：${
+        result.state === 'modified' ? '已接受推荐，并按你调整后的范围公开。' : '已接受推荐。'
+      }`
+    )
+    return
+  }
+  try {
+    const res = await apiFetch(`/api/case-authorizations/${auth.id}/decide`, {
+      method: 'POST',
+      body: { decision: 'accepted', sections: draftSections.value },
+    })
+    loadAuths()
+    showToast(res.message || '已接受推荐。')
+  } catch (err) {
+    showToast(`确认失败：${err?.message || '后端不可达'}`)
+  }
 }
 
-function onRejectAuth() {
+/** 拒绝推荐申请 */
+async function onRejectAuth() {
   if (!pendingCase.value) return
-  confirmAuthorization(pendingCase.value.id, draftSections.value, 'rejected')
-  showToast('已拒绝本次推荐申请，内容不会进入推荐展示。')
+  const auth = authOf(pendingCase.value.id)
+  if (!auth.id) {
+    showToast('该案例没有待确认的推荐申请。')
+    return
+  }
+  if (authListError.value) {
+    confirmAuthorization(pendingCase.value.id, draftSections.value, 'rejected')
+    showToast('未保存到服务器（后端不可达），当前仅本地演示：已拒绝本次推荐申请。')
+    return
+  }
+  try {
+    const res = await apiFetch(`/api/case-authorizations/${auth.id}/decide`, {
+      method: 'POST',
+      body: { decision: 'rejected', sections: draftSections.value },
+    })
+    loadAuths()
+    showToast(res.message || '已拒绝本次推荐申请。')
+  } catch (err) {
+    showToast(`操作失败：${err?.message || '后端不可达'}`)
+  }
 }
 
-function onRevokeAuth() {
+/** 撤回尚未授权继续展示的内容（§5.6.6 第 7 步） */
+async function onRevokeAuth() {
   if (!pendingCase.value) return
-  revokeAuthorization(pendingCase.value.id, ['detail', 'doc', 'code'])
-  showToast('已撤回未授权继续展示的内容（详解、文档、源码链接）。')
+  const auth = authOf(pendingCase.value.id)
+  if (!auth.id) {
+    showToast('该案例没有可撤回的授权记录。')
+    return
+  }
+  if (authListError.value) {
+    revokeAuthorization(pendingCase.value.id, ['detail', 'doc', 'code'])
+    showToast('未保存到服务器（后端不可达），当前仅本地演示：已撤回部分授权。')
+    return
+  }
+  try {
+    const res = await apiFetch(`/api/case-authorizations/${auth.id}/revoke`, {
+      method: 'POST',
+      body: { sections: ['detail', 'doc', 'code'] },
+    })
+    loadAuths()
+    showToast(res.message || '已撤回未授权继续展示的内容。')
+  } catch (err) {
+    showToast(`撤回失败：${err?.message || '后端不可达'}`)
+  }
 }
 </script>
 
@@ -172,6 +332,14 @@ function onRevokeAuth() {
         </p>
       </div>
       <div class="page-heading-actions">
+        <!--
+          发起推荐（设计书 §6.3.1）。
+          只有教师/管理员能发起 —— 后端也会再挡一次，
+          但界面先挡，用户就不用白填一遍表单。
+        -->
+        <button v-if="canRecommend" class="outline-btn" data-create="recommendation">
+          发起案例推荐
+        </button>
         <button class="solid-btn" data-create="case">发布项目案例</button>
       </div>
     </div>
@@ -299,17 +467,29 @@ function onRevokeAuth() {
           </div>
         </div>
 
-        <div v-if="!pendingCase" class="auth-picker">
+        <!--
+          案例选择器**始终显示**。
+          早前它被包在 `v-if="!pendingCase"` 里 —— 而 pendingCase 只要有案例
+          就非 null（默认取第一个），于是这个下拉永远不渲染：
+          用户看不到自己其它案例的授权状态，也没法切换。
+        -->
+        <div class="auth-picker">
           <label class="auth-picker-label" for="authCaseSelect">选择一个案例查看授权状态</label>
           <select id="authCaseSelect" v-model="selectedCaseId" class="page-select select-full">
             <option v-for="c in allCases" :key="c.id" :value="c.id">{{ c.title }}</option>
           </select>
         </div>
 
-        <div v-else class="auth-case">
+        <!--
+          案例选择器与授权详情同时显示。
+          早前这里是 `v-if` / `v-else` 的互斥结构 —— 选择器在 `!pendingCase` 时
+          才渲染，而 pendingCase 只要有案例就非 null，于是选择器永远不出现，
+          用户只能操作第一个案例。
+        -->
+        <div v-if="pendingCase" class="auth-case">
           <div class="auth-case-head">
             <div>
-              <strong>{{ pendingCase.title }}</strong>
+              <strong>{{ pendingCase?.title }}</strong>
               <small>
                 当前状态：{{ recommendStates[pendingAuth.state]?.label }} ·
                 {{ recommendStates[pendingAuth.state]?.desc }}

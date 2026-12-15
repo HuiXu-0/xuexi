@@ -18,16 +18,11 @@ import { reactive } from 'vue'
 export const forumBus = reactive({
   /** 数据版本号。任何写入成功后 +1 */
   dataVersion: 0,
-  /**
-   * 帖子表单的动态 schema（所属小组的选项来自后端的真实小组）。
-   *
-   * 论坛页的工具栏按钮是 `data-create="post"`，走的是 **App.vue 的全局委托** ——
-   * 那条路拿不到论坛页的局部状态，只能用全局静态的 `createSchemas`。
-   * 于是「所属小组」的选项是写死的三个，新建的小组根本选不到。
-   *
-   * 论坛页把动态 schema 挂到这里，全局委托优先取它。
+  /*
+   * 动态表单 schema 已移到 stores/createBus.js ——
+   * 不止论坛的「所属小组」，推荐的「项目名称」也要动态，
+   * 放在通用的地方更合适。
    */
-  postSchema: null,
 })
 
 /** 通知论坛页重新拉数据 */

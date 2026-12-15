@@ -283,7 +283,9 @@ def seed_teacher_data(db: Session) -> None:
             )
         ).all()
     ]
-    states = ["pending", "accepted", "partial", "pending"]
+    # 后端受控词表：pending / accepted / modified / rejected / revoked
+    # 早前用的 "partial" 不在词表里，前端对不上。
+    states = ["pending", "accepted", "modified", "pending"]
     for idx, (case_id, case_title) in enumerate(cases):
         auth_id = f"CA-{idx + 1:03d}"
         if db.get(ResourceCaseAuthorization, auth_id) is not None:
@@ -294,16 +296,21 @@ def seed_teacher_data(db: Session) -> None:
                 case_id=case_id,
                 case_title=case_title,
                 student_id="u_student",
+                # §5.6.5 的 8 类内容 + 三态（ask 待确认 / show 公开 / hidden 不公开）。
+                #
+                # 早前这里用的是自己编的 key（intro/process/source/screenshot/license）
+                # 加上布尔值 —— 与前端的 8 类 key 完全对不上，
+                # 前端拿不到对应项，界面显示不出待确认的内容。
                 sections=json.dumps(
                     {
-                        "intro": True,
-                        "process": idx != 3,
-                        "doc": idx in (0, 1),
-                        "source": idx == 1,
-                        "screenshot": idx == 0,
-                        "contact": False,
-                        "members": idx in (0, 2),
-                        "license": True,
+                        "summary": "show",
+                        "cover": "show" if idx in (0, 2) else "ask",
+                        "video": "ask",
+                        "detail": "show" if idx in (0, 1) else "hidden",
+                        "doc": "show" if idx in (0, 1) else "hidden",
+                        "code": "show" if idx == 1 else "hidden",
+                        "contact": "hidden",
+                        "members": "show" if idx in (0, 2) else "hidden",
                     },
                     ensure_ascii=False,
                 ),

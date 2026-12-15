@@ -6,7 +6,7 @@ import ModalHost from './components/ModalHost.vue'
 import ToastHost from './components/ToastHost.vue'
 import { detailContent, policyContent, feedbackSchemas } from './data/details.js'
 import { createSchemas } from './data/createSchemas.js'
-import { forumBus } from './stores/forumBus.js'
+import { createBus } from './stores/createBus.js'
 import {
   openDetail,
   openPolicy,
@@ -66,15 +66,13 @@ function onDocumentClick(event) {
     /*
      * 论坛帖子的表单要动态的「所属小组」选项（真实的小组列表）。
      *
-     * 论坛页把它挂在 `forumBus.postSchema` 上 —— 因为这个全局委托
-     * 拿不到论坛页的局部状态，只能用全局静态的 `createSchemas`。
-     * 不取 forumBus 的话，新建的小组在表单里根本选不到。
+     * 页面把它挂在 `createBus.schemas[kind]` 上 —— 因为这个全局委托
+     * 拿不到页面的局部状态，只能用全局静态的 `createSchemas`。
+     * 不取动态 schema 的话，新建的小组在表单里根本选不到。
      */
     const kind = createBtn.dataset.create
-    const schemaMap =
-      kind === 'post' && forumBus.postSchema
-        ? { ...createSchemas, post: forumBus.postSchema }
-        : createSchemas
+    const dynamic = createBus.schemas[kind]
+    const schemaMap = dynamic ? { ...createSchemas, [kind]: dynamic } : createSchemas
     openCreateForm(kind, schemaMap, event)
   }
 }
