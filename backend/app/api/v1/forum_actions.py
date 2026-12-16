@@ -48,7 +48,9 @@ from app.api.deps import DbSession, RequiredUser
 from app.models.resources import ForumGroup, ForumGroupMember, ForumPost
 from app.models.teacher_ops import ForumJoinRequest
 from app.models.users import ScopeGrant, User, UserCapability
+from app.core.errors import PermissionDenied
 from app.services.audit_service import record_audit
+from app.services.permission_service import require_permission
 
 router = APIRouter(prefix="/api/forum", tags=["forum"])
 
@@ -65,6 +67,22 @@ MEMBER_ROLES = ("owner", "co_manager", "member")
 def _require_login(ctx) -> None:
     if not ctx.is_authenticated:
         raise HTTPException(status_code=401, detail="请先登录")
+
+
+def _require_permission(ctx, code: str, message: str) -> None:
+    """权限码判定（设计书 §3.3 权限矩阵的原子化）。
+
+    早前这些判定是硬判角色（`ctx.is_teacher` / `ctx.is_admin`）——
+    权限码虽然定义了、也挂在角色上，但**一个调用点都没有**，
+    整套码等于装饰品。管理员想给某个角色单独收掉「建小组」，
+    得改代码而不是改配置。
+
+    现在走权限码：管理员在后台调整角色的权限，接口立刻跟着变。
+    """
+    try:
+        require_permission(ctx, code)
+    except PermissionDenied as exc:
+        raise HTTPException(status_code=403, detail=message) from exc
 
 
 def _is_member(db: Session, group_id: str, user_id: str | None) -> bool:
@@ -166,6 +184,7 @@ def create_group(payload: GroupCreate, ctx: RequiredUser, db: DbSession) -> dict
     创建后自动成为该组的 owner，并获得只覆盖这一个小组的 `group_owner` 能力位。
     """
     _require_login(ctx)
+    _require_permission(ctx, "group:create", "当前账号没有创建学习小组的权限")
 
     if payload.join_policy not in JOIN_POLICIES:
         raise HTTPException(

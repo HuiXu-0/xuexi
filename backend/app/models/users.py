@@ -128,6 +128,12 @@ class RolePermission(Base):
     )
 
     role: Mapped["Role"] = relationship(back_populates="permissions")
+    # 指向权限本身（拿 code 用）。
+    #
+    # 早前只有 `permission_id` 外键，取不到 code ——
+    # 于是 `permission_codes` 集合里装的是 id，而校验时比的是 code，
+    # 两边永远对不上，这套码等于没有。
+    permission: Mapped["Permission"] = relationship(lazy="selectin")
 
 
 class UserCapability(Base):

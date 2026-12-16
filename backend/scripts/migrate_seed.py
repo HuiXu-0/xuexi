@@ -113,44 +113,11 @@ from app.services.auth_service import hash_password  # noqa: E402
 # 基础角色与权限（设计书 §12 角色 + 能力位模型）
 # ══════════════════════════════════════════════════════════════
 
-ROLES = [
-    ("role_student", "student", "学生", "基础角色：搜索、学习、分享、讨论、参与小组、提交反馈"),
-    ("role_teacher", "teacher", "教师", "基础角色：创建教师小组、推荐资源、按授权处理审核"),
-    ("role_admin", "admin", "平台管理员", "平台运营与管理，含全部模块权限"),
-]
-
-PERMISSIONS = [
-    ("perm_resource_read", "resource:read", None, "查看资源"),
-    ("perm_resource_write", "resource:write", None, "创建与编辑资源"),
-    ("perm_resource_publish", "resource:publish", None, "发布内容"),
-    ("perm_group_create", "group:create", None, "创建学习小组"),
-    ("perm_group_manage", "group:manage", None, "管理学习小组"),
-    ("perm_recommend", "case:recommend", None, "推荐优秀案例"),
-    ("perm_content_admin", "content:admin", None, "校级内容管理"),
-    ("perm_review", "content:review", None, "内容审核职责"),
-    ("perm_account_manage", "account:manage", None, "管理账号"),
-    ("perm_rule_manage", "rule:manage", None, "管理审核规则"),
-    ("perm_audit_view", "audit:view", None, "查看操作审计"),
-    ("perm_feedback_manage", "feedback:manage", None, "处理反馈建议"),
-]
-
-ROLE_PERMISSIONS = {
-    "role_student": [
-        "perm_resource_read",
-        "perm_resource_write",
-        "perm_resource_publish",
-        "perm_group_create",
-    ],
-    "role_teacher": [
-        "perm_resource_read",
-        "perm_resource_write",
-        "perm_resource_publish",
-        "perm_group_create",
-        "perm_group_manage",
-        "perm_recommend",
-    ],
-    "role_admin": [p[0] for p in PERMISSIONS],
-}
+# 权限码与角色授权统一从 app.core.permissions 取 ——
+# 早前这里和 tests/conftest.py 各有一份，两套码分叉
+# （种子是 content:review/account:manage，fixture 是 moderation.review/user.manage），
+# 而权限判定从没被调用过，所以谁也没发现。
+from app.core.permissions import PERMISSIONS, ROLE_PERMISSIONS, ROLES
 
 # 一次运行内的资源去重集合：(resource_type, title)
 def _date_certainty(status: str | None, label: str | None = None) -> str:

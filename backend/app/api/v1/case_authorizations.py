@@ -122,10 +122,14 @@ def _can_recommend(ctx) -> bool:
     """谁可以发起推荐申请。
 
     设计书 §6.3.1：教师可以推荐值得展示的案例。
-    这里也允许**案例作者本人**推荐自己的案例（等于申请进入平台展示）——
+    判定用**权限码** `case:recommend`（设计书 §3.3 权限矩阵的原子化），
+    而不是硬判角色 —— 管理员将来去掉某个角色的这项权限，
+    这里就会立刻跟着变。
+
+    另外允许**案例作者本人**推荐自己的案例（等于申请进入平台展示）——
     拒绝自己的案例推荐没有任何道理。
     """
-    return ctx.is_teacher or ctx.is_admin
+    return ctx.has_permission("case:recommend")
 
 
 def _auth_payload(a: ResourceCaseAuthorization) -> dict[str, Any]:

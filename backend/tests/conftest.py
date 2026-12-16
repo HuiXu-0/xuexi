@@ -36,6 +36,7 @@ from sqlalchemy.orm import sessionmaker  # noqa: E402
 
 from app.core.db import Base, get_db  # noqa: E402
 from app.main import app  # noqa: E402
+from app.core.permissions import PERMISSIONS, ROLE_PERMISSIONS, ROLES
 from app.models.users import (  # noqa: E402
     Permission,
     Role,
@@ -161,45 +162,31 @@ def client(db) -> Iterator[TestClient]:
 @pytest.fixture()
 def seeded(db) -> dict:
     """写入基础角色/权限与三个演示账号。"""
+    # 角色 / 权限码 / 授权关系统一从 app.core.permissions 取。
+    #
+    # 早前这里自己种了**另一套**权限码（moderation.review / user.manage…），
+    # 与 scripts/migrate_seed.py 的那套（content:review / account:manage…）分叉。
+    # 因为权限判定一个调用点都没有，两套码一直相安无事 ——
+    # 直到把 require_permission 真正接上，测试库里没有 group:create，
+    # 建小组的断言全挂，才发现测试跑的判定和开发库根本不是一回事。
     roles = {}
-    for code, name in [
-        ("student", "学生"),
-        ("teacher", "教师"),
-        ("admin", "平台管理员"),
-    ]:
-        role = Role(id=f"role_{code}", code=code, name=name)
+    for rid, code, name, _desc in ROLES:
+        role = Role(id=rid, code=code, name=name)
         db.add(role)
         roles[code] = role
     db.flush()
 
     perms = {}
-    for code in [
-        "resource.read",
-        "resource.write",
-        "moderation.review",
-        "moderation.rule.manage",
-        "user.manage",
-        "audit.read",
-        "config.manage",
-    ]:
-        p = Permission(id=f"perm_{code}", code=code)
+    for pid, code, _scope, _desc in PERMISSIONS:
+        p = Permission(id=pid, code=code)
         db.add(p)
         perms[code] = p
     db.flush()
 
-    grants = {
-        "student": ["resource.read", "resource.write"],
-        "teacher": ["resource.read", "resource.write", "moderation.review"],
-        "admin": list(perms.keys()),
-    }
-    for role_code, perm_codes in grants.items():
-        for pc in perm_codes:
+    for role_id, perm_ids in ROLE_PERMISSIONS.items():
+        for pid in perm_ids:
             # 外键指向 permissions.id，不是 permissions.code
-            db.add(
-                RolePermission(
-                    role_id=roles[role_code].id, permission_id=perms[pc].id
-                )
-            )
+            db.add(RolePermission(role_id=role_id, permission_id=pid))
     db.flush()
 
     pwd = hash_password("demo-pass-2026")

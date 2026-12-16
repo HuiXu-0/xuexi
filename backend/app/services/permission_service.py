@@ -57,6 +57,20 @@ class UserContext:
     def capability_scope(self, code: str) -> dict[str, Any]:
         return self.capabilities.get(code, {})
 
+    def has_permission(self, code: str) -> bool:
+        """有没有某个可执行权限（设计书 §3.3 权限矩阵的原子化）。
+
+        权限码挂在**角色**上（`roles → role_permissions → permissions.code`），
+        与能力位是两套东西：
+
+        - **权限码** —— 「能不能做这类事」（能不能建小组、能不能审内容）
+        - **能力位 + scope** —— 「能对哪些具体对象做」（能管哪几个小组）
+
+        早前 `permission_codes` 集合里装的是 `permission_id`，
+        而这里比的是 code —— 两边永远不匹配，这套码等于没有。
+        """
+        return code in self.permission_codes
+
 
 def load_user_context(db: Session, user_id: str | None) -> UserContext:
     """从数据库加载用户上下文。
@@ -74,7 +88,10 @@ def load_user_context(db: Session, user_id: str | None) -> UserContext:
     permission_codes: set[str] = set()
     for ur in user.roles:
         for rp in ur.role.permissions:
-            permission_codes.add(rp.permission_id)
+            # 存 **code**，不是 permission_id —— 校验时比的就是 code。
+            permission = getattr(rp, "permission", None)
+            if permission is not None:
+                permission_codes.add(permission.code)
 
     capabilities: dict[str, dict[str, Any]] = {}
     for cap in user.capabilities:

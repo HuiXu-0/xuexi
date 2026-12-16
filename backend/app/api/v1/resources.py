@@ -204,11 +204,18 @@ def create_resource(
         ResourceTag,
         Tag,
     )
-    from app.services.permission_service import assert_can_publish
+    from app.services.permission_service import assert_can_publish, require_permission
 
     # 被限制发布的用户不能创建内容
     # （此前 users.restriction 只写不读，「限制发布」是一句空话）
     assert_can_publish(db, ctx)
+
+    # 权限码：能不能创建资源（设计书 §3.3 权限矩阵的原子化）。
+    #
+    # 早前这里**完全没有权限判定** —— 只要登录就能创建任何类型的资源，
+    # 连「校级官方通知」都发得出来。权限码定义了、挂在角色上，
+    # 却没有一个调用点，整套码等于装饰品。
+    require_permission(ctx, "resource:write")
 
     resource = Resource(
         id=f"res_{uuid.uuid4().hex[:12]}",

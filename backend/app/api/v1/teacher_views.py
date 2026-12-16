@@ -254,6 +254,12 @@ def handle_join_request(
     """
     _require_teacher(ctx)
 
+    # 权限码：能不能管理学习小组（设计书 §3.3 权限矩阵的原子化）。
+    #
+    # 权限码管「能不能做这类事」，`_group_visible` 管「能管哪几个」——
+    # 两道都要过：权限码是必要条件，归属检查限定范围。
+    if not ctx.has_permission("group:manage"):
+        raise HTTPException(status_code=403, detail="当前账号没有管理学习小组的权限")
 
     group = db.get(ForumGroup, group_id)
     if group is None:
