@@ -35,7 +35,65 @@ const {
   load: loadConfigs,
 } = useApiList('/api/admin/agents/config')
 
-onMounted(loadConfigs)
+/**
+ * 最近的 Agent 运行记录（设计书 §10.3）。
+ *
+ * 后端这个接口早就有了（`GET /api/admin/agents/runs`），
+ * 但 `agent_runs` 表**一行没写** —— 页面永远空着，
+ * 于是「Agent 跑了多久」「失败率多少」「每次多少 token」全都无从判断。
+ *
+ * 现在记录开始落库，这里就能看到实时的运行情况。
+ */
+const {
+  items: recentRuns,
+  error: runsError,
+  load: loadRuns,
+} = useApiList('/api/admin/agents/runs?limit=20')
+
+/** 运行记录按 Agent 聚合的统计（成功数 / 失败数 / 平均耗时 / token） */
+const runStats = computed(() => {
+  const map = {}
+  for (const r of recentRuns.value || []) {
+    const key = r.agent_name || 'unknown'
+    if (!map[key]) {
+      map[key] = { agent: key, total: 0, failed: 0, durationSum: 0, durationCount: 0, tokens: 0 }
+    }
+    const s = map[key]
+    s.total += 1
+    if (r.final_status !== 'success') s.failed += 1
+    if (typeof r.duration_ms === 'number') {
+      s.durationSum += r.duration_ms
+      s.durationCount += 1
+    }
+    s.tokens += r.token_usage || 0
+  }
+  return Object.values(map).map((s) => ({
+    ...s,
+    avgMs: s.durationCount ? Math.round(s.durationSum / s.durationCount) : null,
+    failRate: s.total ? Math.round((s.failed / s.total) * 100) : 0,
+  }))
+})
+
+/** Agent 名的中文标签 */
+const agentNameLabels = {
+  search: '搜索 A',
+  moderation: '审核 B',
+  planner: '规划 C',
+}
+
+/** 运行时间格式化 */
+function formatRunTime(iso) {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return '—'
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
+onMounted(() => {
+  loadConfigs()
+  loadRuns()
+})
 
 const configs = computed(() => {
   const local = agentConfigSeeds.map((a) => { 
@@ -231,5 +289,60 @@ async function confirm({ reason, caseNo }) {
 
     <!-- 审核 Agent 承载区：设计书 §8.3，构建方式确定后在此接入实际功能 -->
     <AgentSlot agent-key="moderation" class="mt-18" />
+
+    <!--
+      运行记录（设计书 §10.3）。
+      后端接口早就有，但表里一直没数据 —— 现在记录开始落库，这里才真正有东西可看。
+    -->
+    <section class="page-section mt-18">
+      <div class="page-section-head">
+        <div>
+          <h2>最近运行</h2>
+          <p>每次 Agent 调用都留下一条记录（耗时、token、状态、错误码）。</p>
+        </div>
+      </div>
+
+      <div v-if="runStats.length" class="admin-item-meta mb-10">
+        <span v-for="s in runStats" :key="s.agent" class="admin-item-chip">
+          {{ agentNameLabels[s.agent] || s.agent }} ·
+          {{ s.total }} 次 ·
+          失败 {{ s.failed }}（{{ s.failRate }}%）·
+          平均 {{ s.avgMs ?? '—' }} ms ·
+          {{ s.tokens }} tokens
+        </span>
+      </div>
+
+      <p v-if="runsError" class="auth-case-note">
+        运行记录读取失败（后端不可达）。后端恢复后这里会显示真实的运行情况。
+      </p>
+
+      <p v-else-if="!recentRuns.length" class="auth-case-note">
+        还没有运行记录。每次 Agent 调用都会留下一条（耗时、token、状态、错误码），
+        用它来判断「这次失败是模型的问题还是业务的问题」。
+      </p>
+
+      <div v-else class="page-list">
+        <div v-for="r in recentRuns" :key="r.run_id" class="page-list-row">
+          <div class="page-list-content">
+            <strong>
+              {{ agentNameLabels[r.agent_name] || r.agent_name }}
+              <span class="admin-item-chip">{{ r.model_name || '—' }}</span>
+            </strong>
+            <div class="admin-item-meta">
+              <span class="admin-item-chip">{{ formatRunTime(r.created_at) }}</span>
+              <span class="admin-item-chip">{{ r.duration_ms ?? '—' }} ms</span>
+              <span class="admin-item-chip">{{ r.token_usage ?? '—' }} tokens</span>
+              <span v-if="r.user_id" class="admin-item-chip">用户 {{ r.user_id }}</span>
+              <span v-if="r.error_code" class="admin-item-chip amber">
+                {{ r.error_code }}
+              </span>
+            </div>
+          </div>
+          <span class="page-badge" :class="r.final_status === 'success' ? 'green' : 'red'">
+            {{ r.final_status === 'success' ? '成功' : '失败' }}
+          </span>
+        </div>
+      </div>
+    </section>
   </AdminShell>
 </template>

@@ -389,7 +389,7 @@ def test_hard_rule_reject_envelope_is_failed(client, db, seeded, monkeypatch):
     monkeypatch.setattr(
         mod_api.agent_llm,
         "analyze_content",
-        lambda db, fields: {
+        lambda db, fields, **kwargs: {
             "recommendation": "allow",
             "risk_categories": [],
             "risk_level": "low",

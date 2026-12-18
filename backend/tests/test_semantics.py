@@ -457,7 +457,7 @@ def test_model_reject_is_reported_as_pending_review_not_success(
 
     monkeypatch.setattr(
         mod_api.agent_llm, "analyze_content",
-        lambda db, fields: {
+        lambda db, fields, **kwargs: {
             "recommendation": "reject",
             "risk_categories": ["垃圾广告"],
             "risk_level": "high",
@@ -489,7 +489,7 @@ def test_reject_advances_case_status(client, db, seeded, monkeypatch):
 
     monkeypatch.setattr(
         mod_api.agent_llm, "analyze_content",
-        lambda db, fields: {
+        lambda db, fields, **kwargs: {
             "recommendation": "reject", "risk_categories": ["垃圾广告"],
             "risk_level": "high",
             # 必须有可定位的证据，否则 _is_explainable 为假 → 走 REVIEW 分支，
