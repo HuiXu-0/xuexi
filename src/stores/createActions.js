@@ -5,6 +5,7 @@ import { apiFetch } from '../services/api.js'
 import { AGENT_KEYS, AGENT_STATUS, runAgent } from '../services/agentRuntime.js'
 import { showToast } from '../composables/useToast.js'
 import { bumpForumData } from './forumBus.js'
+import { bumpFeedbackData } from './feedbackBus.js'
 
 function normalizeVisibility(raw) {
   if (raw === 'personal' || raw === 'private') return 'private'
@@ -335,6 +336,37 @@ export async function addDemoRecommendation(values) {
   }
 }
 
+/**
+ * 提交反馈（设计书 §10.3）。
+ *
+ * 早前个人中心的「提交 Bug 反馈 / 提出功能建议」只弹一个演示窗，
+ * 什么都不发生 —— `agent_feedback` 表建了、管理端也在读它，
+ * 就是没有创建路径，反馈闭环从入口就断了。
+ *
+ * 落库后状态是 `new`（待分诊）——
+ * 提交者无权自己标记「已处理」，那会绕过分诊流程。
+ */
+export async function addFeedback(values, kind = 'platform_content') {
+  const payload = {
+    kind,
+    target_id: values.targetId || '',
+    feedback_type: 'other',
+    reason_code: values.reasonCode || 'other',
+    reason_text: values.reasonText || '',
+    severity: values.severity || 'low',
+  }
+  try {
+    const created = await apiFetch('/api/feedback', { method: 'POST', body: payload })
+    showToast(created.message || '反馈已提交，管理员会分诊处理。')
+    /* 让个人中心的「我的反馈」列表立刻能看到 */
+    bumpFeedbackData()
+  } catch (err) {
+    showToast(
+      `反馈未保存到服务器（${err?.message || '后端不可达'}），请稍后重试。`
+    )
+  }
+}
+
 /** ModalHost 表单提交时按 kind 分派 */
 export function handleCreateSubmit(kind, values) {
   if (kind === 'group') addDemoGroup(values, 'student')
@@ -345,4 +377,6 @@ export function handleCreateSubmit(kind, values) {
   else if (kind === 'competition') addDemoCompetition(values)
   else if (kind === 'case') addDemoCase(values)
   else if (kind === 'recommendation') addDemoRecommendation(values)
+  else if (kind === 'feedbackContent') addFeedback(values, 'platform_content')
+  else if (kind === 'feedbackSuggest') addFeedback(values, 'feature_suggestion')
 }

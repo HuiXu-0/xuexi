@@ -22,6 +22,7 @@ from app.api.v1 import (
     forum,
     forum_actions,
     case_authorizations,
+    feedback,
     learning,
     llm_providers,
     moderation,
@@ -106,6 +107,7 @@ app.include_router(resources.router)
 app.include_router(forum.router)
 app.include_router(forum_actions.router)
 app.include_router(case_authorizations.router)
+app.include_router(feedback.router)
 app.include_router(search.router)
 app.include_router(teacher_views.router)
 app.include_router(moderation.router)

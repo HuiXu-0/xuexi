@@ -106,4 +106,54 @@ export const createSchemas = {
       { name: 'fields', label: '拟展示内容', type: 'textarea', placeholder: '明确是否展示摘要、图片、视频、原理文档、附件或代码链接', required: true },
     ],
   },
+  /*
+   * 反馈表单（设计书 §10.3 的三类归口）。
+   *
+   * 早前个人中心的「提交 Bug 反馈 / 提出功能建议」走的是**演示弹窗**
+   * （data/details.js 的 feedbackSchemas），点完什么都不会发生 ——
+   * `agent_feedback` 表建了、管理端也在读它，就是没有创建路径。
+   *
+   * 两类归口：
+   *   feedbackContent  → platform_content（平台内容有问题）
+   *   feedbackSuggest  → feature_suggestion（功能建议）
+   * 第三类「对 Agent 判定的反馈」（agent_result）在内容被拒时给出入口。
+   */
+  feedbackContent: {
+    title: '反馈平台内容',
+    subtitle: '内容有问题时提交，管理员会分诊处理',
+    submit: '提交反馈',
+    fields: [
+      { name: 'reasonCode', label: '问题类型', type: 'select', options: [
+        ['content_inaccurate', '内容有误'],
+        ['content_outdated', '内容过时'],
+        ['content_violates_rules', '疑似违规'],
+        ['other', '其他问题'],
+      ] },
+      { name: 'targetId', label: '相关条目 ID', placeholder: '可选：出问题的资源 / 帖子 ID' },
+      { name: 'reasonText', label: '详细描述', type: 'textarea', placeholder: '说明问题出在哪里、实际应该是什么样', required: true },
+      { name: 'severity', label: '严重程度', type: 'select', options: [
+        ['low', '轻微'],
+        ['medium', '一般'],
+        ['high', '严重'],
+      ] },
+    ],
+  },
+  feedbackSuggest: {
+    title: '提出功能建议',
+    subtitle: '描述实际问题，而不只是想增加的按钮',
+    submit: '提交建议',
+    fields: [
+      { name: 'reasonCode', label: '建议类型', type: 'select', options: [
+        ['feature_missing', '功能缺失'],
+        ['experience_issue', '使用体验'],
+        ['other', '其他建议'],
+      ] },
+      { name: 'reasonText', label: '建议内容', type: 'textarea', placeholder: '目标用户是谁、要解决什么问题、预期收益是什么', required: true },
+      { name: 'severity', label: '期望的紧迫程度', type: 'select', options: [
+        ['low', '不着急'],
+        ['medium', '一般'],
+        ['high', '很需要'],
+      ] },
+    ],
+  },
 }

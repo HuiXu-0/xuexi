@@ -1,11 +1,13 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import { profileContentLinks } from '../data/pages.js'
 import { roleMeta } from '../data/dict.js'
 import { authStore, signOut } from '../stores/auth.js'
 import { showToast } from '../composables/useToast.js'
+import { useApiList } from '../composables/useApiList.js'
+import { feedbackBus } from '../stores/feedbackBus.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -19,6 +21,43 @@ const router = useRouter()
 const displayName = ref(authStore.displayName || `${roleMeta(authStore.role).label}演示账号`)
 const direction = ref('')
 const bio = ref('')
+
+/**
+ * 我提交过的反馈与处理进度。
+ *
+ * 早前这个区块只有两个演示按钮 —— 点了什么都不会发生，
+ * `agent_feedback` 表建了、管理端也在读它，却没有创建路径。
+ */
+const {
+  items: myFeedbacks,
+  error: feedbackError,
+  load: loadFeedbacks,
+} = useApiList('/api/feedback/mine', { fallback: [] })
+
+onMounted(() => {
+  loadFeedbacks()
+})
+
+/* 别的入口提交了反馈 → 重新拉列表 */
+watch(
+  () => feedbackBus.dataVersion,
+  () => loadFeedbacks()
+)
+
+/** 反馈状态的中文标签 */
+const feedbackStatusLabels = {
+  new: '待分诊',
+  triaged: '已分诊',
+  resolved: '已处理',
+  rejected: '已驳回',
+}
+
+/** 归口的中文标签 */
+const feedbackKindLabels = {
+  platform_content: '平台内容',
+  feature_suggestion: '功能建议',
+  agent_result: 'Agent 判定',
+}
 
 const currentRole = computed(() => roleMeta(authStore.role))
 const currentRoute = computed(() => route.name)
@@ -134,18 +173,44 @@ function onLogout() {
           <div class="page-section-head">
             <div>
               <h2>我的反馈与建议</h2>
-              <p>查看个人反馈进度；当前表单仅为本地演示。</p>
+              <p>提交后由管理员分诊处理，处理进度会显示在下面。</p>
             </div>
           </div>
           <div class="page-actions">
-            <button class="outline-btn" data-modal="bug">提交 Bug 反馈</button>
-            <button class="outline-btn" data-modal="suggestion">提出功能建议</button>
-            <button
-              class="outline-btn"
-              @click="showToast('演示状态：当前没有连接真实反馈工单。')"
-            >
-              查看演示状态
-            </button>
+            <!--
+              早前这两个按钮走的是 `data-modal="bug"`（演示弹窗），
+              点完什么都不会发生 —— 现在接到真实的创建接口。
+            -->
+            <button class="outline-btn" data-create="feedbackContent">反馈平台内容</button>
+            <button class="outline-btn" data-create="feedbackSuggest">提出功能建议</button>
+          </div>
+
+          <p v-if="feedbackError" class="auth-case-note mt-12">
+            反馈列表读取失败（后端不可达）。提交功能不受影响。
+          </p>
+          <p v-else-if="!myFeedbacks.length" class="auth-case-note mt-12">
+            还没有提交过反馈。反馈会进入管理员的分诊队列，处理结论会回到这里。
+          </p>
+          <div v-else class="page-list mt-12">
+            <div v-for="f in myFeedbacks" :key="f.feedback_id" class="page-list-row">
+              <div class="page-list-content">
+                <strong>{{ feedbackKindLabels[f.kind] || f.kind }}</strong>
+                <p>{{ f.reason_text }}</p>
+                <div class="admin-item-meta">
+                  <span class="admin-item-chip">{{ f.reason_code }}</span>
+                  <span class="admin-item-chip">{{ f.severity }}</span>
+                  <span v-if="f.target_id && f.target_id !== '-'" class="admin-item-chip">
+                    目标 {{ f.target_id }}
+                  </span>
+                </div>
+                <p v-if="f.resolution_note" class="auth-case-note">
+                  处理结论：{{ f.resolution_note }}
+                </p>
+              </div>
+              <span class="page-badge" :class="f.status === 'resolved' ? 'green' : 'amber'">
+                {{ feedbackStatusLabels[f.status] || f.status }}
+              </span>
+            </div>
           </div>
         </div>
       </div>
