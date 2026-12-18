@@ -157,7 +157,7 @@ def check(payload: CheckRequest, ctx: RequiredUser, db: DbSession) -> AgentEnvel
     # 语义分析器接入真实模型（设计书 §5.6）。
     # 模型不可用时 analyze_case 内部会捕获并走安全降级 —— **不默认放行**。
     def llm_analyzer(fields: dict[str, str]) -> dict[str, Any]:
-        return agent_llm.analyze_content(db, fields)
+        return agent_llm.analyze_content(db, fields, user_id=ctx.user_id)
 
     decision = svc.analyze_case(db, case, llm_analyzer=llm_analyzer)
 

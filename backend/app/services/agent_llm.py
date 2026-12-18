@@ -25,6 +25,11 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.services import llm_service
+from app.services.agent_run_log import (
+    AGENT_MODERATION,
+    AGENT_PLANNER,
+    AGENT_SEARCH,
+)
 
 _JSON_FENCE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL)
 
@@ -91,7 +96,14 @@ _INTENT_SYSTEM = """你是校园学习平台的搜索意图解析器。
 - 你只解析意图，**不要编造具体资源名称或链接**。"""
 
 
-def parse_intent(db: Session, query: str) -> dict[str, Any]:
+def parse_intent(
+    db: Session,
+    query: str,
+    *,
+    request_id: str | None = None,
+    trace_id: str | None = None,
+    user_id: str | None = None,
+) -> dict[str, Any]:
     """用模型解析搜索意图。
 
     返回 dict（字段与前端 `IntentResult` 对齐）。
@@ -103,6 +115,10 @@ def parse_intent(db: Session, query: str) -> dict[str, Any]:
         user=f"用户查询：{query}",
         max_tokens=600,
         temperature=0.0,
+        agent_name=AGENT_SEARCH,
+        request_id=request_id,
+        trace_id=trace_id,
+        user_id=user_id,
     )
     data = extract_json(reply.text)
 
@@ -177,7 +193,14 @@ _MODERATION_SYSTEM = """你是校园学习平台的内容审核助手。
 - 你的结论只是建议，最终由人工审核员决定。"""
 
 
-def analyze_content(db: Session, fields: dict[str, str]) -> dict[str, Any]:
+def analyze_content(
+    db: Session,
+    fields: dict[str, str],
+    *,
+    request_id: str | None = None,
+    trace_id: str | None = None,
+    user_id: str | None = None,
+) -> dict[str, Any]:
     """语义风险分析。返回字段与 `moderation_service.analyze_case` 期望的一致。"""
     body = "\n\n".join(f"[{k}]\n{v}" for k, v in fields.items() if v)
     reply = llm_service.chat(
@@ -186,6 +209,10 @@ def analyze_content(db: Session, fields: dict[str, str]) -> dict[str, Any]:
         user=f"待审核内容：\n\n{body}",
         max_tokens=1200,
         temperature=0.0,
+        agent_name=AGENT_MODERATION,
+        request_id=request_id,
+        trace_id=trace_id,
+        user_id=user_id,
     )
     data = extract_json(reply.text)
 
@@ -269,6 +296,9 @@ def generate_plan_draft(
     max_weeks: int,
     skill_names: list[str],
     resource_ids: list[str],
+    request_id: str | None = None,
+    trace_id: str | None = None,
+    user_id: str | None = None,
 ) -> dict[str, Any]:
     """生成计划草案（未落库，需用户确认后才保存）。
 
@@ -289,6 +319,10 @@ def generate_plan_draft(
         user=user,
         max_tokens=2000,
         temperature=0.2,
+        agent_name=AGENT_PLANNER,
+        request_id=request_id,
+        trace_id=trace_id,
+        user_id=user_id,
     )
     data = extract_json(reply.text)
 

@@ -281,6 +281,7 @@ def generate_plan(
             max_weeks=12,
             skill_names=[n for n in skill_names if n],
             resource_ids=candidate_ids,
+            user_id=ctx.user_id,
         )
         reconciled = svc.reconcile_llm_draft(db, ctx, raw, goal=goal, fallback=fallback)
         if reconciled.get("generated_by") == "llm":

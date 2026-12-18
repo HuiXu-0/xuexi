@@ -118,7 +118,13 @@ def _split_terms(text: str) -> list[str]:
     return terms
 
 
-def resolve_intent(db, query: str, mode: str = "fast") -> tuple[IntentResult, list[str]]:
+def resolve_intent(
+    db,
+    query: str,
+    mode: str = "fast",
+    *,
+    user_id: str | None = None,
+) -> tuple[IntentResult, list[str]]:
     """解析查询意图。
 
     **mode=fast（默认）**：只用规则解析 —— 搜索框边打边搜，必须瞬时返回。
@@ -134,7 +140,7 @@ def resolve_intent(db, query: str, mode: str = "fast") -> tuple[IntentResult, li
         return parse_intent(query), warnings
 
     try:
-        data = agent_llm.parse_intent(db, query)
+        data = agent_llm.parse_intent(db, query, user_id=user_id)
     except llm_service.LlmError as exc:
         warnings.append(f"意图理解服务当前不可用，已按关键词直接检索（{exc}）。")
         return parse_intent(query), warnings
@@ -161,7 +167,9 @@ def search(payload: SearchRequest, ctx: CurrentUser, db: DbSession) -> AgentEnve
     简单查询直通检索；复杂查询才需要多路编排（设计书 §4.6）。
     当前实现统一走混合检索 —— 编排逻辑在服务层，接口不变。
     """
-    intent, intent_warnings = resolve_intent(db, payload.query, payload.mode)
+    intent, intent_warnings = resolve_intent(
+        db, payload.query, payload.mode, user_id=ctx.user_id
+    )
 
     # 用户显式指定的筛选条件 —— 严格遵守
     filters: dict[str, Any] = dict(payload.filters)

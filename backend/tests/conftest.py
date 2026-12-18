@@ -107,6 +107,40 @@ def engine():
     eng.dispose()
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _point_session_local_at_test_db(engine):
+    """把 `app.core.db.SessionLocal` 指向**测试库**。
+
+    ## 为什么必须做
+
+    FastAPI 的依赖注入里，session 是被 override 成测试 engine 的 ✓
+    —— 但业务代码里凡是自己开 session 的（不经过依赖注入），
+    拿到的是 `app.core.db.SessionLocal`，它连的是**开发库**。
+
+    于是这类代码在测试里会：
+    - 把数据**写进开发库**（污染真实数据）
+    - 测试断言却查不到刚写的数据（因为查的是测试库）
+
+    早前没暴露，是因为没几处代码自己开 session。
+    Agent 运行记录（`llm_service._log_run`）是其中一处 ——
+    一写就把测试跑到了开发库上。
+
+    ## 覆盖范围
+
+    只影响**函数内 import** 的写法（`from app.core.db import SessionLocal`
+    写在函数体里）—— 那是运行时读模块属性，patch 生效。
+
+    模块级 `from app.core.db import SessionLocal` 的模块
+    （如 `moderation_service`）绑定了导入时的对象，patch 不到，
+    那些模块要单独 patch 自己的 `SessionLocal` 属性。
+    """
+    from app.core import db as core_db
+
+    core_db.SessionLocal = sessionmaker(
+        bind=engine, autoflush=False, autocommit=False, future=True
+    )
+
+
 @pytest.fixture()
 def db(engine) -> Iterator:
     """每个测试一张干净表。

@@ -24,6 +24,7 @@ import base64
 import hashlib
 import ipaddress
 import socket
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -35,6 +36,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.services.agent_run_log import usage_total
 from app.models.llm_providers import LlmProvider
 
 _settings = get_settings()
@@ -304,6 +306,62 @@ def delete_provider(db: Session, provider_id: str) -> None:
     db.commit()
 
 
+# ── 运行记录（设计书 §10.3）─────────────────────────────────
+def _elapsed_ms(started: float) -> int:
+    """从 perf_counter 起点算出毫秒数。"""
+    return int((time.perf_counter() - started) * 1000)
+
+
+def _log_run(
+    db: Session,
+    *,
+    agent_name: str | None,
+    final_status: str,
+    input_text: str | None = None,
+    duration_ms: int | None = None,
+    model_name: str | None = None,
+    model_profile: str | None = None,
+    request_id: str | None = None,
+    trace_id: str | None = None,
+    user_id: str | None = None,
+    tools_called: list[str] | None = None,
+    token_usage: int | None = None,
+    error_code: str | None = None,
+    output_valid: bool | None = None,
+) -> None:
+    """写一条 Agent 运行记录。
+
+    没给 `agent_name` 就不记 —— 那是内部探测（如连通性测试），不是 Agent 运行。
+
+    **用独立 session 写**：业务事务回滚时记录不能跟着回滚。
+    """
+    if not agent_name:
+        return
+    from app.core.db import SessionLocal
+    from app.services.agent_run_log import record_run
+
+    session = SessionLocal()
+    try:
+        record_run(
+            session,
+            agent_name=agent_name,
+            final_status=final_status,
+            input_text=input_text,
+            duration_ms=duration_ms,
+            model_name=model_name,
+            model_profile=model_profile,
+            request_id=request_id,
+            trace_id=trace_id,
+            user_id=user_id,
+            tools_called=tools_called,
+            token_usage=token_usage,
+            error_code=error_code,
+            output_valid=output_valid,
+        )
+    finally:
+        session.close()
+
+
 # ── 调用 ──────────────────────────────────────────────────────
 @dataclass
 class LlmReply:
@@ -341,24 +399,77 @@ def chat(
     max_tokens: int = 1024,
     temperature: float | None = None,
     provider: LlmProvider | None = None,
+    agent_name: str | None = None,
+    request_id: str | None = None,
+    trace_id: str | None = None,
+    user_id: str | None = None,
+    tools_called: list[str] | None = None,
 ) -> LlmReply:
     """调用当前生效的模型服务，返回文本。
 
     失败一律抛 `LlmError` —— 由调用方决定怎么降级。
     **这里绝不返回「看起来正常的空结果」**，否则前端无法区分
     「模型说没有」和「模型没调通」（设计书 §8.2.1）。
+
+    ## 运行记录
+
+    传了 `agent_name` 就会在 `agent_runs` 留一条运行记录
+    （设计书 §10.3：输入摘要、耗时、token、最终状态、错误码）——
+    用来归因与成本核算。
+
+    早前这张表建了但一行没写，于是「Agent 跑了多久」「这次失败是模型
+    的问题还是业务的问题」「每次查询成本」全都无从判断；
+    没有基线，更没法证明任何一次改动是变好了还是变坏了。
+
+    记录用**独立 session** 写：业务事务回滚时记录不能跟着回滚 ——
+    一次失败正是最该留下记录的时候。
     """
     if provider is None:
         provider = get_active_provider(db)
     if provider is None:
+        _log_run(
+            db,
+            agent_name=agent_name,
+            final_status="failed",
+            error_code="llm_not_configured",
+            request_id=request_id,
+            trace_id=trace_id,
+            user_id=user_id,
+            tools_called=tools_called,
+            input_text=user,
+        )
         raise LlmNotConfigured("当前没有启用中的模型服务")
 
     key = decrypt_key(provider.api_key_enc)
     if not key:
+        _log_run(
+            db,
+            agent_name=agent_name,
+            final_status="failed",
+            error_code="llm_no_api_key",
+            model_profile=provider.code,
+            request_id=request_id,
+            trace_id=trace_id,
+            user_id=user_id,
+            tools_called=tools_called,
+            input_text=user,
+        )
         raise LlmNotConfigured(f"模型服务「{provider.name}」未配置 API Key")
 
     model = provider.default_model
     if not model:
+        _log_run(
+            db,
+            agent_name=agent_name,
+            final_status="failed",
+            error_code="llm_no_model",
+            model_profile=provider.code,
+            request_id=request_id,
+            trace_id=trace_id,
+            user_id=user_id,
+            tools_called=tools_called,
+            input_text=user,
+        )
         raise LlmConfigError(f"模型服务「{provider.name}」未配置默认模型名")
 
     endpoint, headers, body = _request_kwargs(provider, key, model, max_tokens=max_tokens)
@@ -374,22 +485,79 @@ def chat(
     if temperature is not None:
         body["temperature"] = temperature
 
+    started = time.perf_counter()
     timeout = _settings.llm_timeout_seconds or 30
     try:
         with httpx.Client(timeout=timeout, follow_redirects=False) as client:
             resp = client.post(endpoint, headers=headers, json=body)
     except httpx.TimeoutException as exc:
+        _log_run(
+            db,
+            agent_name=agent_name,
+            final_status="failed",
+            error_code="llm_timeout",
+            duration_ms=_elapsed_ms(started),
+            model_name=model,
+            model_profile=provider.code,
+            request_id=request_id,
+            trace_id=trace_id,
+            user_id=user_id,
+            tools_called=tools_called,
+            input_text=user,
+        )
         raise LlmError(f"模型服务超时（{timeout}s）") from exc
     except httpx.HTTPError as exc:
+        _log_run(
+            db,
+            agent_name=agent_name,
+            final_status="failed",
+            error_code="llm_connection_failed",
+            duration_ms=_elapsed_ms(started),
+            model_name=model,
+            model_profile=provider.code,
+            request_id=request_id,
+            trace_id=trace_id,
+            user_id=user_id,
+            tools_called=tools_called,
+            input_text=user,
+        )
         raise LlmError(f"模型服务连接失败：{exc}") from exc
 
     if resp.status_code >= 400:
         detail = resp.text[:300]
+        _log_run(
+            db,
+            agent_name=agent_name,
+            final_status="failed",
+            error_code=f"llm_http_{resp.status_code}",
+            duration_ms=_elapsed_ms(started),
+            model_name=model,
+            model_profile=provider.code,
+            request_id=request_id,
+            trace_id=trace_id,
+            user_id=user_id,
+            tools_called=tools_called,
+            input_text=user,
+        )
         raise LlmError(f"模型服务返回 {resp.status_code}：{detail}")
 
     try:
         data = resp.json()
     except ValueError as exc:
+        _log_run(
+            db,
+            agent_name=agent_name,
+            final_status="failed",
+            error_code="llm_non_json_response",
+            duration_ms=_elapsed_ms(started),
+            model_name=model,
+            model_profile=provider.code,
+            request_id=request_id,
+            trace_id=trace_id,
+            user_id=user_id,
+            tools_called=tools_called,
+            input_text=user,
+        )
         raise LlmError("模型服务返回了非 JSON 响应") from exc
 
     text = ""
@@ -401,14 +569,46 @@ def chat(
         if choices and isinstance(choices[0], dict):
             text = (choices[0].get("message") or {}).get("content") or ""
 
+    usage = data.get("usage") or {}
     if not text:
+        _log_run(
+            db,
+            agent_name=agent_name,
+            final_status="failed",
+            error_code="llm_empty_content",
+            duration_ms=_elapsed_ms(started),
+            model_name=data.get("model") or model,
+            model_profile=provider.code,
+            request_id=request_id,
+            trace_id=trace_id,
+            user_id=user_id,
+            tools_called=tools_called,
+            token_usage=usage_total(usage),
+            input_text=user,
+        )
         raise LlmError("模型服务返回了空内容")
+
+    _log_run(
+        db,
+        agent_name=agent_name,
+        final_status="success",
+        duration_ms=_elapsed_ms(started),
+        model_name=data.get("model") or model,
+        model_profile=provider.code,
+        request_id=request_id,
+        trace_id=trace_id,
+        user_id=user_id,
+        tools_called=tools_called,
+        token_usage=usage_total(usage),
+        output_valid=True,
+        input_text=user,
+    )
 
     return LlmReply(
         text=text.strip(),
         model=data.get("model") or model,
         provider_code=provider.code,
-        usage=data.get("usage") or {},
+        usage=usage,
     )
 
 
