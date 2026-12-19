@@ -1,0 +1,1307 @@
+[
+  {
+    "id": "q001",
+    "requires_llm": false,
+    "query": "从想法到原型",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "case_case-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "标题片段「从想法到原型」精确命中"
+  },
+  {
+    "id": "q002",
+    "requires_llm": true,
+    "query": "智能硬件项目实践复盘",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "case_case-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "标题片段「智能硬件项目实践复盘」精确命中"
+  },
+  {
+    "id": "q003",
+    "requires_llm": false,
+    "query": "展示项目目标",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "case_case-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "摘要片段「展示项目目标」精确命中"
+  },
+  {
+    "id": "q004",
+    "requires_llm": false,
+    "query": "面向真实问题的",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "case_case-b"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "标题片段「面向真实问题的」精确命中"
+  },
+  {
+    "id": "q005",
+    "requires_llm": false,
+    "query": "应用实践",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "case_case-b"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "标题片段「应用实践」精确命中"
+  },
+  {
+    "id": "q006",
+    "requires_llm": false,
+    "query": "介绍问题背景",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "case_case-b"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "摘要片段「介绍问题背景」精确命中"
+  },
+  {
+    "id": "q007",
+    "requires_llm": false,
+    "query": "从需求到交付",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "case_case-c"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "标题片段「从需求到交付」精确命中"
+  },
+  {
+    "id": "q008",
+    "requires_llm": false,
+    "query": "软件项目协作记录",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "case_case-c"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "标题片段「软件项目协作记录」精确命中"
+  },
+  {
+    "id": "q009",
+    "requires_llm": false,
+    "query": "展示需求拆解",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "case_case-c"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "摘要片段「展示需求拆解」精确命中"
+  },
+  {
+    "id": "q010",
+    "requires_llm": true,
+    "query": "人工智能应用方向赛事",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "comp_comp-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "标题片段「人工智能应用方向赛事」精确命中"
+  },
+  {
+    "id": "q011",
+    "requires_llm": false,
+    "query": "关注算法",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "comp_comp-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "摘要片段「关注算法」精确命中"
+  },
+  {
+    "id": "q012",
+    "requires_llm": true,
+    "query": "智能硬件与嵌入式实践赛事方向",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "comp_comp-b"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "标题片段「智能硬件与嵌入式实践赛事方向」精确命中"
+  },
+  {
+    "id": "q013",
+    "requires_llm": false,
+    "query": "适合关注硬件",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "comp_comp-b"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "摘要片段「适合关注硬件」精确命中"
+  },
+  {
+    "id": "q014",
+    "requires_llm": false,
+    "query": "程序设计能力挑战",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "comp_comp-c"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "标题片段「程序设计能力挑战」精确命中"
+  },
+  {
+    "id": "q015",
+    "requires_llm": false,
+    "query": "围绕编程基础",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "comp_comp-c"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "摘要片段「围绕编程基础」精确命中"
+  },
+  {
+    "id": "q016",
+    "requires_llm": true,
+    "query": "智能硬件与嵌入式实践赛",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "hcomp_83c44c94"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "标题片段「智能硬件与嵌入式实践赛」精确命中"
+  },
+  {
+    "id": "q017",
+    "requires_llm": false,
+    "query": "适合关注硬件",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "hcomp_83c44c94"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "摘要片段「适合关注硬件」精确命中"
+  },
+  {
+    "id": "q018",
+    "requires_llm": false,
+    "query": "Python",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "note_note-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "标题片段「Python」精确命中"
+  },
+  {
+    "id": "q019",
+    "requires_llm": true,
+    "query": "从基础语法到小项目",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "note_note-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "标题片段「从基础语法到小项目」精确命中"
+  },
+  {
+    "id": "q020",
+    "requires_llm": true,
+    "query": "用阶段化方式整理基础语法",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "note_note-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "摘要片段「用阶段化方式整理基础语法」精确命中"
+  },
+  {
+    "id": "q021",
+    "requires_llm": false,
+    "query": "ESP32",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "note_note-b"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "标题片段「ESP32」精确命中"
+  },
+  {
+    "id": "q022",
+    "requires_llm": true,
+    "query": "开发环境与外设调试记录",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "note_note-b"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "标题片段「开发环境与外设调试记录」精确命中"
+  },
+  {
+    "id": "q023",
+    "requires_llm": false,
+    "query": "记录开发环境准备",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "note_note-b"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "摘要片段「记录开发环境准备」精确命中"
+  },
+  {
+    "id": "q024",
+    "requires_llm": false,
+    "query": "项目复盘",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "note_note-c"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "标题片段「项目复盘」精确命中"
+  },
+  {
+    "id": "q025",
+    "requires_llm": true,
+    "query": "如何记录技术取舍与失败尝试",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "note_note-c"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "标题片段「如何记录技术取舍与失败尝试」精确命中"
+  },
+  {
+    "id": "q026",
+    "requires_llm": false,
+    "query": "把目标",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "note_note-c"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "摘要片段「把目标」精确命中"
+  },
+  {
+    "id": "q027",
+    "requires_llm": true,
+    "query": "关于期末学习资料整理的提醒",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "NT-2026-115"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "标题片段「关于期末学习资料整理的提醒」精确命中"
+  },
+  {
+    "id": "q028",
+    "requires_llm": true,
+    "query": "期末学习资料请在截止日期前整理并提交",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "NT-2026-115"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "摘要片段「期末学习资料请在截止日期前整理并提交」精确命中"
+  },
+  {
+    "id": "q029",
+    "requires_llm": true,
+    "query": "关于开展本学期嵌入式系统实践项目申报的通知",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "NT-2026-118"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "标题片段「关于开展本学期嵌入式系统实践项目申报的通知」精确命中"
+  },
+  {
+    "id": "q030",
+    "requires_llm": true,
+    "query": "本学期嵌入式系统实践项目即日起开始申报",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "NT-2026-118"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "摘要片段「本学期嵌入式系统实践项目即日起开始申报」精确命中"
+  },
+  {
+    "id": "q031",
+    "requires_llm": true,
+    "query": "学习平台竞赛资源入口维护说明",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "NT-2026-121"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "标题片段「学习平台竞赛资源入口维护说明」精确命中"
+  },
+  {
+    "id": "q032",
+    "requires_llm": true,
+    "query": "竞赛官网链接变动频繁",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "NT-2026-121"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "摘要片段「竞赛官网链接变动频繁」精确命中"
+  },
+  {
+    "id": "q033",
+    "requires_llm": true,
+    "query": "嵌入式小组第三次阶段检查安排",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "PUB-001"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "标题片段「嵌入式小组第三次阶段检查安排」精确命中"
+  },
+  {
+    "id": "q034",
+    "requires_llm": true,
+    "query": "本周五下午提交阶段报告",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "PUB-001"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "摘要片段「本周五下午提交阶段报告」精确命中"
+  },
+  {
+    "id": "q035",
+    "requires_llm": false,
+    "query": "EDA",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "PUB-002"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "标题片段「EDA」精确命中"
+  },
+  {
+    "id": "q036",
+    "requires_llm": true,
+    "query": "常用元件库与封装规范",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "PUB-002"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "标题片段「常用元件库与封装规范」精确命中"
+  },
+  {
+    "id": "q037",
+    "requires_llm": true,
+    "query": "课程组整理的元件库与命名规范",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "PUB-002"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "摘要片段「课程组整理的元件库与命名规范」精确命中"
+  },
+  {
+    "id": "q038",
+    "requires_llm": true,
+    "query": "模型评测指标速查表",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "PUB-003"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "标题片段「模型评测指标速查表」精确命中"
+  },
+  {
+    "id": "q039",
+    "requires_llm": true,
+    "query": "常见评测指标的适用场景与常见误用",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "PUB-003"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "摘要片段「常见评测指标的适用场景与常见误用」精确命中"
+  },
+  {
+    "id": "q040",
+    "requires_llm": false,
+    "query": "Python",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "res_res-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "标题片段「Python」精确命中"
+  },
+  {
+    "id": "q041",
+    "requires_llm": false,
+    "query": "学习资源入口",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "res_res-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "标题片段「学习资源入口」精确命中"
+  },
+  {
+    "id": "q042",
+    "requires_llm": false,
+    "query": "Python",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "res_res-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "摘要片段「Python」精确命中"
+  },
+  {
+    "id": "q043",
+    "requires_llm": true,
+    "query": "机器学习与人工智能资源集合",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "res_res-b"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "标题片段「机器学习与人工智能资源集合」精确命中"
+  },
+  {
+    "id": "q044",
+    "requires_llm": false,
+    "query": "围绕数学基础",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "res_res-b"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "摘要片段「围绕数学基础」精确命中"
+  },
+  {
+    "id": "q045",
+    "requires_llm": false,
+    "query": "从零学硬件",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "res_res-c"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "标题片段「从零学硬件」精确命中"
+  },
+  {
+    "id": "q046",
+    "requires_llm": true,
+    "query": "基础知识与实践方向",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "res_res-c"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "标题片段「基础知识与实践方向」精确命中"
+  },
+  {
+    "id": "q047",
+    "requires_llm": false,
+    "query": "按电路基础",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "res_res-c"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "摘要片段「按电路基础」精确命中"
+  },
+  {
+    "id": "q048",
+    "requires_llm": false,
+    "query": "数学基础学习入口",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "res_res-d"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "标题片段「数学基础学习入口」精确命中"
+  },
+  {
+    "id": "q049",
+    "requires_llm": false,
+    "query": "按线性代数",
+    "category": "exact_term",
+    "expected_resource_ids": [
+      "res_res-d"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "摘要片段「按线性代数」精确命中"
+  },
+  {
+    "id": "q050",
+    "requires_llm": true,
+    "query": "嵌入式",
+    "category": "synonym",
+    "expected_resource_ids": [
+      "comp_comp-b",
+      "hcomp_83c44c94",
+      "NT-2026-118",
+      "PUB-001",
+      "res_res-c"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同义词组 ['嵌入式', '单片机', '固件']"
+  },
+  {
+    "id": "q051",
+    "requires_llm": true,
+    "query": "串口",
+    "category": "synonym",
+    "expected_resource_ids": [
+      "note_note-b"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同义词组 ['串口', 'UART', '波特率']"
+  },
+  {
+    "id": "q052",
+    "requires_llm": true,
+    "query": "机器学习",
+    "category": "synonym",
+    "expected_resource_ids": [
+      "comp_comp-a",
+      "PUB-003",
+      "res_res-b"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同义词组 ['机器学习', '模型', '训练']"
+  },
+  {
+    "id": "q053",
+    "requires_llm": true,
+    "query": "数据分析",
+    "category": "synonym",
+    "expected_resource_ids": [
+      "res_res-d"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同义词组 ['数据分析', '统计', '可视化']"
+  },
+  {
+    "id": "q054",
+    "requires_llm": true,
+    "query": "PCB",
+    "category": "synonym",
+    "expected_resource_ids": [
+      "res_res-c"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同义词组 ['PCB', '电路', '原理图']"
+  },
+  {
+    "id": "q055",
+    "requires_llm": false,
+    "query": "从想法到原型",
+    "category": "cross_type",
+    "expected_resource_ids": [
+      "case_case-a",
+      "comp_comp-a",
+      "note_note-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同词应跨类型出现"
+  },
+  {
+    "id": "q056",
+    "requires_llm": true,
+    "query": "智能硬件项目实践复盘",
+    "category": "cross_type",
+    "expected_resource_ids": [
+      "case_case-a",
+      "comp_comp-a",
+      "note_note-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同词应跨类型出现"
+  },
+  {
+    "id": "q057",
+    "requires_llm": false,
+    "query": "面向真实问题的",
+    "category": "cross_type",
+    "expected_resource_ids": [
+      "case_case-b",
+      "comp_comp-a",
+      "note_note-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同词应跨类型出现"
+  },
+  {
+    "id": "q058",
+    "requires_llm": false,
+    "query": "应用实践",
+    "category": "cross_type",
+    "expected_resource_ids": [
+      "case_case-b",
+      "comp_comp-a",
+      "note_note-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同词应跨类型出现"
+  },
+  {
+    "id": "q059",
+    "requires_llm": false,
+    "query": "从需求到交付",
+    "category": "cross_type",
+    "expected_resource_ids": [
+      "case_case-c",
+      "comp_comp-a",
+      "note_note-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同词应跨类型出现"
+  },
+  {
+    "id": "q060",
+    "requires_llm": false,
+    "query": "软件项目协作记录",
+    "category": "cross_type",
+    "expected_resource_ids": [
+      "case_case-c",
+      "comp_comp-a",
+      "note_note-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同词应跨类型出现"
+  },
+  {
+    "id": "q061",
+    "requires_llm": true,
+    "query": "人工智能应用方向赛事",
+    "category": "cross_type",
+    "expected_resource_ids": [
+      "comp_comp-a",
+      "case_case-a",
+      "note_note-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同词应跨类型出现"
+  },
+  {
+    "id": "q062",
+    "requires_llm": true,
+    "query": "智能硬件与嵌入式实践赛事方向",
+    "category": "cross_type",
+    "expected_resource_ids": [
+      "comp_comp-b",
+      "case_case-a",
+      "note_note-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同词应跨类型出现"
+  },
+  {
+    "id": "q063",
+    "requires_llm": false,
+    "query": "程序设计能力挑战",
+    "category": "cross_type",
+    "expected_resource_ids": [
+      "comp_comp-c",
+      "case_case-a",
+      "note_note-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同词应跨类型出现"
+  },
+  {
+    "id": "q064",
+    "requires_llm": true,
+    "query": "智能硬件与嵌入式实践赛",
+    "category": "cross_type",
+    "expected_resource_ids": [
+      "hcomp_83c44c94",
+      "case_case-a",
+      "note_note-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同词应跨类型出现"
+  },
+  {
+    "id": "q065",
+    "requires_llm": false,
+    "query": "Python",
+    "category": "cross_type",
+    "expected_resource_ids": [
+      "note_note-a",
+      "case_case-a",
+      "comp_comp-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同词应跨类型出现"
+  },
+  {
+    "id": "q066",
+    "requires_llm": true,
+    "query": "从基础语法到小项目",
+    "category": "cross_type",
+    "expected_resource_ids": [
+      "note_note-a",
+      "case_case-a",
+      "comp_comp-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同词应跨类型出现"
+  },
+  {
+    "id": "q067",
+    "requires_llm": false,
+    "query": "ESP32",
+    "category": "cross_type",
+    "expected_resource_ids": [
+      "note_note-b",
+      "case_case-a",
+      "comp_comp-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同词应跨类型出现"
+  },
+  {
+    "id": "q068",
+    "requires_llm": true,
+    "query": "开发环境与外设调试记录",
+    "category": "cross_type",
+    "expected_resource_ids": [
+      "note_note-b",
+      "case_case-a",
+      "comp_comp-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同词应跨类型出现"
+  },
+  {
+    "id": "q069",
+    "requires_llm": false,
+    "query": "项目复盘",
+    "category": "cross_type",
+    "expected_resource_ids": [
+      "note_note-c",
+      "case_case-a",
+      "comp_comp-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同词应跨类型出现"
+  },
+  {
+    "id": "q070",
+    "requires_llm": true,
+    "query": "如何记录技术取舍与失败尝试",
+    "category": "cross_type",
+    "expected_resource_ids": [
+      "note_note-c",
+      "case_case-a",
+      "comp_comp-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同词应跨类型出现"
+  },
+  {
+    "id": "q071",
+    "requires_llm": true,
+    "query": "关于期末学习资料整理的提醒",
+    "category": "cross_type",
+    "expected_resource_ids": [
+      "NT-2026-115",
+      "case_case-a",
+      "comp_comp-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同词应跨类型出现"
+  },
+  {
+    "id": "q072",
+    "requires_llm": true,
+    "query": "关于开展本学期嵌入式系统实践项目申报的通知",
+    "category": "cross_type",
+    "expected_resource_ids": [
+      "NT-2026-118",
+      "case_case-a",
+      "comp_comp-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同词应跨类型出现"
+  },
+  {
+    "id": "q073",
+    "requires_llm": true,
+    "query": "学习平台竞赛资源入口维护说明",
+    "category": "cross_type",
+    "expected_resource_ids": [
+      "NT-2026-121",
+      "case_case-a",
+      "comp_comp-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同词应跨类型出现"
+  },
+  {
+    "id": "q074",
+    "requires_llm": true,
+    "query": "嵌入式小组第三次阶段检查安排",
+    "category": "cross_type",
+    "expected_resource_ids": [
+      "PUB-001",
+      "case_case-a",
+      "comp_comp-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同词应跨类型出现"
+  },
+  {
+    "id": "q075",
+    "requires_llm": false,
+    "query": "EDA",
+    "category": "cross_type",
+    "expected_resource_ids": [
+      "PUB-002",
+      "case_case-a",
+      "comp_comp-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同词应跨类型出现"
+  },
+  {
+    "id": "q076",
+    "requires_llm": true,
+    "query": "常用元件库与封装规范",
+    "category": "cross_type",
+    "expected_resource_ids": [
+      "PUB-002",
+      "case_case-a",
+      "comp_comp-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同词应跨类型出现"
+  },
+  {
+    "id": "q077",
+    "requires_llm": true,
+    "query": "模型评测指标速查表",
+    "category": "cross_type",
+    "expected_resource_ids": [
+      "PUB-003",
+      "case_case-a",
+      "comp_comp-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同词应跨类型出现"
+  },
+  {
+    "id": "q078",
+    "requires_llm": false,
+    "query": "Python",
+    "category": "cross_type",
+    "expected_resource_ids": [
+      "res_res-a",
+      "case_case-a",
+      "comp_comp-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同词应跨类型出现"
+  },
+  {
+    "id": "q079",
+    "requires_llm": false,
+    "query": "学习资源入口",
+    "category": "cross_type",
+    "expected_resource_ids": [
+      "res_res-a",
+      "case_case-a",
+      "comp_comp-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同词应跨类型出现"
+  },
+  {
+    "id": "q080",
+    "requires_llm": true,
+    "query": "机器学习与人工智能资源集合",
+    "category": "cross_type",
+    "expected_resource_ids": [
+      "res_res-b",
+      "case_case-a",
+      "comp_comp-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同词应跨类型出现"
+  },
+  {
+    "id": "q081",
+    "requires_llm": false,
+    "query": "从零学硬件",
+    "category": "cross_type",
+    "expected_resource_ids": [
+      "res_res-c",
+      "case_case-a",
+      "comp_comp-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同词应跨类型出现"
+  },
+  {
+    "id": "q082",
+    "requires_llm": true,
+    "query": "基础知识与实践方向",
+    "category": "cross_type",
+    "expected_resource_ids": [
+      "res_res-c",
+      "case_case-a",
+      "comp_comp-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同词应跨类型出现"
+  },
+  {
+    "id": "q083",
+    "requires_llm": false,
+    "query": "数学基础学习入口",
+    "category": "cross_type",
+    "expected_resource_ids": [
+      "res_res-d",
+      "case_case-a",
+      "comp_comp-a"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "同词应跨类型出现"
+  },
+  {
+    "id": "q084",
+    "requires_llm": true,
+    "query": "我想学会用串口把传感器数据读出来",
+    "category": "natural_goal",
+    "expected_resource_ids": [
+      "note_note-b"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "目标词 ['串口', '传感器', 'UART']"
+  },
+  {
+    "id": "q085",
+    "requires_llm": true,
+    "query": "零基础学 Python 数据分析",
+    "category": "natural_goal",
+    "expected_resource_ids": [
+      "note_note-a",
+      "res_res-a",
+      "res_res-d"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "目标词 ['Python', '数据分析', '统计']"
+  },
+  {
+    "id": "q086",
+    "requires_llm": true,
+    "query": "做课程设计需要做实物",
+    "category": "natural_goal",
+    "expected_resource_ids": [
+      "comp_comp-b",
+      "hcomp_83c44c94",
+      "NT-2026-118",
+      "PUB-001",
+      "res_res-c"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "目标词 ['课程设计', '嵌入式', '实物']"
+  },
+  {
+    "id": "q087",
+    "requires_llm": true,
+    "query": "想参加比赛但不知道从哪开始",
+    "category": "natural_goal",
+    "expected_resource_ids": [
+      "note_note-a",
+      "NT-2026-121",
+      "res_res-a",
+      "res_res-c"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "目标词 ['竞赛', '入门', '组队']"
+  },
+  {
+    "id": "q088",
+    "requires_llm": true,
+    "query": "想做一个人脸识别的小项目",
+    "category": "natural_goal",
+    "expected_resource_ids": [
+      "comp_comp-a",
+      "PUB-003",
+      "res_res-b"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "目标词 ['人脸', '识别', '模型']"
+  },
+  {
+    "id": "q089",
+    "requires_llm": true,
+    "query": "想学怎么用 AI 提高写代码效率",
+    "category": "natural_goal",
+    "expected_resource_ids": [
+      "case_case-a",
+      "case_case-b"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "目标词 ['AI', '代码', '效率']"
+  },
+  {
+    "id": "q090",
+    "requires_llm": true,
+    "query": "想做毕业设计的项目",
+    "category": "natural_goal",
+    "expected_resource_ids": [
+      "case_case-a",
+      "case_case-c",
+      "comp_comp-a",
+      "note_note-a",
+      "note_note-c"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "目标词 ['毕业设计', '项目']"
+  },
+  {
+    "id": "q091",
+    "requires_llm": true,
+    "query": "想找些可以复现的实战案例",
+    "category": "natural_goal",
+    "expected_resource_ids": [
+      "case_case-a",
+      "case_case-b",
+      "case_case-c",
+      "comp_comp-a",
+      "comp_comp-b"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "目标词 ['案例', '复盘', '实践']"
+  },
+  {
+    "id": "q092",
+    "requires_llm": false,
+    "query": "竞赛 往届 题目",
+    "category": "competition_time",
+    "expected_resource_ids": [
+      "comp_comp-a",
+      "comp_comp-b",
+      "comp_comp-c",
+      "hcomp_83c44c94"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "时间/届次类查询"
+  },
+  {
+    "id": "q093",
+    "requires_llm": true,
+    "query": "2024 竞赛 获奖名单",
+    "category": "competition_time",
+    "expected_resource_ids": [
+      "comp_comp-a",
+      "comp_comp-b",
+      "comp_comp-c",
+      "hcomp_83c44c94"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "时间/届次类查询"
+  },
+  {
+    "id": "q094",
+    "requires_llm": true,
+    "query": "最新一届 比赛 通知",
+    "category": "competition_time",
+    "expected_resource_ids": [
+      "comp_comp-a",
+      "comp_comp-b",
+      "comp_comp-c",
+      "hcomp_83c44c94"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "时间/届次类查询"
+  },
+  {
+    "id": "q095",
+    "requires_llm": false,
+    "query": "往届 赛题 复盘",
+    "category": "competition_time",
+    "expected_resource_ids": [
+      "comp_comp-a",
+      "comp_comp-b",
+      "comp_comp-c",
+      "hcomp_83c44c94"
+    ],
+    "expected_empty": false,
+    "annotation_source": "auto",
+    "note": "时间/届次类查询"
+  },
+  {
+    "id": "q096",
+    "requires_llm": false,
+    "query": "卫星遥感 影像处理 商业授权",
+    "category": "no_result",
+    "expected_resource_ids": [],
+    "expected_empty": true,
+    "annotation_source": "auto",
+    "note": "库里不存在这些词，应返回空"
+  },
+  {
+    "id": "q097",
+    "requires_llm": false,
+    "query": "考古挖掘 田野发掘 方法",
+    "category": "no_result",
+    "expected_resource_ids": [],
+    "expected_empty": true,
+    "annotation_source": "auto",
+    "note": "库里不存在这些词，应返回空"
+  },
+  {
+    "id": "q098",
+    "requires_llm": false,
+    "query": "古建筑 榫卯 结构 测绘",
+    "category": "no_result",
+    "expected_resource_ids": [],
+    "expected_empty": true,
+    "annotation_source": "auto",
+    "note": "库里不存在这些词，应返回空"
+  },
+  {
+    "id": "q099",
+    "requires_llm": false,
+    "query": "草稿",
+    "category": "permission_mix",
+    "expected_resource_ids": [],
+    "expected_empty": true,
+    "forbidden_resource_ids": [
+      "PUB-004"
+    ],
+    "annotation_source": "auto",
+    "note": "低权限用户不应看到未公开内容"
+  },
+  {
+    "id": "q100",
+    "requires_llm": false,
+    "query": "内部",
+    "category": "permission_mix",
+    "expected_resource_ids": [],
+    "expected_empty": true,
+    "forbidden_resource_ids": [
+      "PUB-004"
+    ],
+    "annotation_source": "auto",
+    "note": "低权限用户不应看到未公开内容"
+  },
+  {
+    "id": "q101",
+    "requires_llm": false,
+    "query": "私密",
+    "category": "permission_mix",
+    "expected_resource_ids": [],
+    "expected_empty": true,
+    "forbidden_resource_ids": [
+      "PUB-004"
+    ],
+    "annotation_source": "auto",
+    "note": "低权限用户不应看到未公开内容"
+  }
+]
