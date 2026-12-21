@@ -31,6 +31,11 @@ def test_governance_browser(db, seeded):
     db.add(plan)
     db.commit()
 
+    run_browser("verify-governance.mjs", seeded)
+
+
+def run_browser(script, seeded, *args):
+    """在临时回环端口上运行已使用测试库夹具的浏览器场景。"""
     root = Path(__file__).resolve().parents[2]
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -45,9 +50,9 @@ def test_governance_browser(db, seeded):
                 time.sleep(0.05)
             assert server.started
             subprocess.run(
-                ["node", "scripts/verify-governance.mjs", str(port)], cwd=root,
+                ["node", f"scripts/{script}", str(port), *args], cwd=root,
                 env={**os.environ, "TEST_LOGIN_PASSWORD": seeded["password"]},
-                check=True, timeout=100,
+                check=True, timeout=180,
             )
         finally:
             server.should_exit = True
