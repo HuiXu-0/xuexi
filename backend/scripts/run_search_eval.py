@@ -41,6 +41,7 @@ import math
 import statistics
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -53,6 +54,7 @@ from app.models.resources import Resource  # noqa: E402
 from app.models.users import User  # noqa: E402
 from app.services.permission_service import load_user_context  # noqa: E402
 from app.services.resource_search_service import hybrid_search  # noqa: E402
+from scripts.search_eval_schema import validate_items  # noqa: E402
 
 EVAL_PATH = Path(__file__).resolve().parent.parent / "eval" / "search_eval_set.json"
 
@@ -71,7 +73,7 @@ def _precision_at_k(returned: list[str], expected: list[str], k: int) -> float:
     top = returned[:k]
     if not top:
         return 0.0
-    return len(set(top) & set(expected)) / len(top)
+    return len(set(top) & set(expected)) / k
 
 
 def _dcg(returned: list[str], expected: list[str], k: int) -> float:
@@ -182,16 +184,19 @@ def permission_check(db, items: list[dict]) -> dict:
 
     violations: list[dict] = []
     checked = 0
+    failed_queries = 0
     for it in items:
         if it["category"] != "permission_mix":
             continue
         checked += 1
+        before = len(violations)
         for c in hybrid_search(db, student, it["query"], limit=50):
             # 学生看到了未发布 / 私有可见范围的内容
             res = db.get(Resource, c.resource_id)
             if res is None:
                 continue
-            if res.status != "published" or res.visibility in ("personal", "private"):
+            if (res.id in it.get("forbidden_resource_ids", [])
+                    or res.status != "published" or res.visibility in ("personal", "private")):
                 violations.append(
                     {
                         "query": it["query"],
@@ -201,11 +206,13 @@ def permission_check(db, items: list[dict]) -> dict:
                         "visibility": res.visibility,
                     }
                 )
+        if len(violations) > before:
+            failed_queries += 1
 
     return {
         "checked_queries": checked,
         "violations": violations,
-        "rate": (len(violations) / checked) if checked else 0.0,
+        "rate": failed_queries / checked if checked else None,
         "teacher_visible_count": len(teacher_seen),
     }
 
@@ -272,14 +279,22 @@ def main() -> None:
         sys.exit(1)
 
     items = json.loads(EVAL_PATH.read_text(encoding="utf-8"))
+    validation_errors = validate_items(items)
+    if validation_errors:
+        print("评估集结构无效：")
+        for error in validation_errors:
+            print(f"  - {error}")
+        sys.exit(1)
     if args.category:
         items = [i for i in items if i["category"] == args.category]
+    if not items:
+        ap.error("没有符合条件的评估样本。")
 
     db = SessionLocal()
     try:
         result = run(db, items, user_id=args.user or "u_student", mode=args.mode)
         perm = permission_check(db, items)
-        cost = cost_per_query(db)
+        cost = cost_per_query(db) if args.mode == "llm" else {"samples": 0}
     finally:
         db.close()
 
@@ -293,7 +308,8 @@ def main() -> None:
         return round(latencies[idx], 2)
 
     report = {
-        "generated_at": None,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "mode": args.mode,
         "total_items": len(items),
         "summary": summarize(rows),
         "latency_ms": {
@@ -305,10 +321,9 @@ def main() -> None:
         "cost": cost,
     }
 
-    if args.by_source:
-        report["by_source"] = {}
-        for src in sorted({r["annotation_source"] for r in rows}):
-            report["by_source"][src] = summarize([r for r in rows if r["annotation_source"] == src])
+    report["by_source"] = {}
+    for src in sorted({r["annotation_source"] for r in rows}):
+        report["by_source"][src] = summarize([r for r in rows if r["annotation_source"] == src])
 
     if args.json:
         Path(args.json).write_text(
@@ -337,20 +352,23 @@ def main() -> None:
     print(f"  延迟 p50 / p95 / max  {report['latency_ms']['p50']} / "
           f"{report['latency_ms']['p95']} / {report['latency_ms']['max']} ms")
     print()
-    print(f"  ⚠️ 权限越权率          {perm['rate'] * 100:.1f}%"
-          f"（检查 {perm['checked_queries']} 条查询）")
+    if perm["checked_queries"]:
+        print(f"  ⚠️ 权限越权率          {perm['rate'] * 100:.1f}%"
+              f"（检查 {perm['checked_queries']} 条查询）")
+    else:
+        print("  权限越权率             未评估（无权限混合样本）")
     if perm["violations"]:
         print(f"     越权 {len(perm['violations'])} 条：")
         for v in perm["violations"][:5]:
             print(f"       · 「{v['title']}」({v['status']}/{v['visibility']}) ← 查询「{v['query']}」")
-    else:
+    elif perm["checked_queries"]:
         print("     没有越权 ✓")
     print()
     if cost.get("samples"):
-        print(f"  每次查询成本          {cost['avg_tokens']} tokens"
+        print(f"  历史模型调用均值（非本次成本） {cost['avg_tokens']} tokens"
               f"（{cost['samples']} 次模型调用样本）")
     else:
-        print("  每次查询成本          无样本（fast 模式不调模型）")
+        print("  模型调用              fast 模式不调模型" if args.mode == "fast" else "  模型调用              无历史样本")
 
     # ── 最差的条目：便于排查 ──
     worst = sorted(rows, key=lambda r: r["ndcg@10"])[:8]
@@ -406,7 +424,7 @@ def main() -> None:
             print(f"    注意：「规则即可」的 {len(rule_rows)} 条在 llm 模式下会因意图理解")
             print("       扩展出额外关键词而变松 —— 它们该看的是 fast 模式的分数。")
 
-    if args.by_source:
+    if args.by_source or len(report["by_source"]) > 1:
         print()
         print("  按标注来源：")
         for src, st in report["by_source"].items():
@@ -427,6 +445,8 @@ def main() -> None:
         else:
             print(f"  人工标注 {human_n} 条 / 自动标注 {auto_n} 条 —— 两组分数请分开看。")
 
+    elif "auto" in report["by_source"]:
+        print("  本次为自动标注基线，无人工标注。")
     print("=" * 62)
     print()
 

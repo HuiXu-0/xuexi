@@ -18,11 +18,13 @@ function inferAuditType(action = '') {
   if (action.startsWith('account.assign') || action.startsWith('account.revoke')) return 'role'
   if (action.startsWith('account.')) return 'account'
   if (action.startsWith('moderation.')) return 'content'
+  if (action.startsWith('report.')) return 'content'
   if (action.startsWith('rule.')) return 'rule'
   // 后端已统一用点号（llm_provider.upsert）；下划线形式是历史数据，
   // 兼容一下，别让旧记录归不进类
   if (action.startsWith('llm_provider.') || action.startsWith('llm_provider_')) return 'config'
   if (action.startsWith('agent.')) return 'agent'
+  if (action.startsWith('admin.')) return 'config'
   if (action.startsWith('notice.')) return 'publish'
   if (action.startsWith('feedback.')) return 'feedback'
   // 教师端的事务：小组的加入申请处置

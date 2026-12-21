@@ -3,9 +3,10 @@
 FastAPI + SQLAlchemy 2 + MySQL。按《校园学习资源共享平台_三大Agent可执行设计与领域本体_V1.0》
 （第三份设计书）实现。
 
-> **当前状态**：代码已完成并通过语法自检，但**从未连过真实数据库运行**。
-> MySQL Server 8.4 已于 2026-11-13 从开发机卸载（数据留档在 `D:\SQLDate`），
-> 因此下述步骤尚未端到端验证过。
+> **当前状态（2026-12-20）**：后端已实现 FastAPI + SQLAlchemy + MySQL 的真实读写路径，
+> 并由 GitHub Actions 使用 MySQL 8.4 执行后端测试。模型服务、权限、教师端、
+> 论坛、反馈、举报和审核申诉等接口均已接入。个人 Windows 环境是否能运行取决于
+> 本地 Python/WDAC 与 MySQL 服务状态；以 CI 和实际连接结果为准。
 
 ---
 
@@ -22,6 +23,8 @@ backend/
 │   │                  moderation.py 审核案件/规则/快照
 │   │                  learning.py  学习画像/目标/证据/计划/任务
 │   │                  audit.py     审计事件
+│   │                  agent_ops.py Agent 运行、反馈与配置
+│   │                  teacher_ops.py 教师端业务记录
 │   ├── services/      业务逻辑（与 API 层分离）
 │   │                  auth_service / permission_service / audit_service
 │   │                  resource_service / resource_search_service
@@ -29,11 +32,11 @@ backend/
 │   │                  knowledge_service / learning_service
 │   └── api/
 │       ├── deps.py    依赖注入：当前用户、数据库会话
-│       └── v1/        auth · resources · search · moderation · learning · admin
+│       └── v1/        auth · resources · reports · forum · moderation · learning · teacher · admin
 ├── scripts/
 │   ├── schema.sql     MySQL 建表脚本（含 ngram 中文全文索引）
 │   └── migrate_seed.py 前端静态演示数据 → MySQL 的迁移脚本
-├── tests/             pytest 用例目录（待补）
+├── tests/             MySQL 集成测试、评估脚本与可选浏览器回归
 ├── pyproject.toml
 └── .env.example
 ```
@@ -45,7 +48,10 @@ backend/
 | `/api/auth` | 认证 | 注册、登录、JWT |
 | `/api/resources` | 资源 | 统一资源 CRUD、权限过滤 |
 | `/api/agents` | 搜索 Agent | 对应设计书 §4.8 的响应结构 |
-| `/api/moderation` | 审核 | 案件流转、人工复核、申诉 |
+| `/api/reports` | 举报 | 用户提交举报、查询个人处理进度 |
+| `/api/moderation` | 审核 | 案件流转、人工复核、内容申诉 |
+| `/api/feedback` | 反馈 | 用户提交反馈、查询个人处理进度 |
+| `/api/teacher` | 教师端 | 小组、通知、问题和展示授权相关操作 |
 | `/api/learning` | 学习规划 | 目标、证据、计划、任务 |
 | `/api/admin` | 管理端 | 账号权限、审计、配置 |
 
@@ -135,7 +141,7 @@ mysql -u root -p -e "CREATE DATABASE campus_platform DEFAULT CHARSET utf8mb4 COL
 # 建表
 mysql -u root -p campus_platform < scripts/schema.sql
 
-# 导入前端演示数据（可重复执行）
+# 仅限空的演示环境：此命令会清空并重建内容与学习数据，已有数据时勿运行
 python scripts/migrate_seed.py
 ```
 
@@ -155,13 +161,37 @@ uvicorn app.main:app --reload --port 8000
 - 接口文档：http://127.0.0.1:8000/docs
 - 前端联调时把 `CORS_ORIGINS` 指向 Vite dev server（默认已配 `localhost:5173`）
 
+### 3.1 M10 回归验证
+
+**pytest 会删表重建**，只允许使用独立的 `campus_platform_test`，不要指向开发库。
+在 `backend` 目录使用已安装开发依赖的虚拟环境。先建好专用测试库，赋予测试账号建表权限。
+默认使用本机测试库，若显式设置 `DATABASE_URL`，数据库名称仍必须是 `campus_platform_test`。
+禁止并行运行多个使用同一测试库的 pytest 进程。
+
+```powershell
+$env:APP_ENV = 'test'
+$env:CI = 'true'  # 数据库不可用则失败，不把跳过当通过
+.\.venv\Scripts\python.exe -m pytest tests/ -q
+```
+
+浏览器联调需要在项目根目录先执行 `npm ci`，并安装 Chrome（非默认路径设置 `CHROME_PATH`）。
+在 `backend` 下执行以下命令，测试会启动临时本机 API 和 Vite，结束后关闭：
+
+```powershell
+$env:RUN_BROWSER = '1'
+.\.venv\Scripts\python.exe -m pytest tests/test_governance_browser.py -q -s
+```
+
+覆盖学生提交、重复举报保留输入、管理员分诊和申诉复核、学生刷新后回读与学习任务进度。
+移动端采用 390px 的 Chrome 视口，不等同于真机验证。
+
 ---
 
 ## 4. 与前端的衔接
 
 | 事项 | 位置 |
 |---|---|
-| 前端 Agent 契约（待改造成 envelope 形状） | `src/services/agentContract.js` |
+| 前端 Agent 契约 | `src/services/agentContract.js` |
 | 前端 Agent 调用接入点 | `src/services/agentRuntime.js` 的 `runAgent()` |
 | 受控词表（与设计书 §2.5 对齐） | `src/data/dict.js` |
 | 词表一致性自动检查 | `npm run check:vocab`（仓库根目录） |
@@ -183,12 +213,10 @@ uvicorn app.main:app --reload --port 8000
    事件日志：`Microsoft-Windows-CodeIntegrity/Operational`（事件 3033 / 3077）。
    绕过方式：调整该机器的 WDAC 策略，或安装纯 Python 版 SQLAlchemy。
 
-2. **LLM 与向量检索默认关闭**
-   `.env` 里 `LLM_API_*` 与 `ENABLE_VECTOR_SEARCH` 默认留空 / false，
-   对应接口会返回 `safe_fallback`（见设计书 §9.4），
-   **不会默认放行审核**。
+2. **向量检索当前未启用**
+   `ENABLE_VECTOR_SEARCH` 默认关闭；搜索会走全文和规则检索通道。
+   Agent 的模型服务通过管理端 provider 配置选择；模型不可用时审核不会默认放行。
 
-3. **Agent 本体未实现**
-   按设计要求，审核的语义分析、搜索的意图理解、规划的生成逻辑
-   **只留了接口与契约**，没有预置任何 Agent 框架。
-   三者互不调用，统一走共享领域服务（设计书 §8.3）。
+3. **未接入 LangChain / LangGraph**
+   三个 Agent 已有真实模型调用与领域服务流程，当前采用直接 HTTP 调用、
+   规则处理和服务端校验；多阶段 LangGraph 编排仍是后续架构工作。

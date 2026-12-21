@@ -69,6 +69,7 @@ def build_resource_card(
         "visibility": resource.visibility,
         "license_code": resource.license_code,
         "status": resource.status,
+        "version": resource.version,
         "difficulty": resource.difficulty,
         "updated_at": resource.updated_at.isoformat() if resource.updated_at else None,
         "published_at": (

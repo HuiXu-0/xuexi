@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import AppIcon from './AppIcon.vue'
 import {
   useModal,
@@ -21,6 +21,9 @@ const closeBtnEl = ref(null)
 const formFields = computed(() => modal.schema?.fields || [])
 const feedbackConfig = computed(() => feedbackSchemas[modal.createKind] || null)
 const createKind = computed(() => modal.createKind)
+const submitting = ref(false)
+const submitError = ref('')
+watch(() => modal.schema, () => { submitError.value = '' })
 
 function fieldId(index) {
   return modal.isCreate ? `createField${index}` : `mfield${index}`
@@ -43,9 +46,10 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKeydown)
 })
 
-function onFormSubmit(event) {
+async function onFormSubmit(event) {
   const form = event.currentTarget
   event.preventDefault()
+  if (submitting.value || modal.closing) return
   if (!modal.isCreate) {
     closeModal()
     showToast('演示表单已验证；当前预览不会实际发送数据。')
@@ -53,8 +57,30 @@ function onFormSubmit(event) {
   }
   const values = Object.fromEntries(new FormData(form).entries())
   values.title = (values.title || '').trim()
-  closeModal()
-  handleCreateSubmit(createKind.value, values)
+  submitError.value = ''
+  if ('reasonText' in values) {
+    values.reasonText = values.reasonText.trim()
+    const minimum = ['reportContent', 'moderationAppeal'].includes(createKind.value) ? 5 : 1
+    if ([...values.reasonText].length < minimum) {
+      submitError.value = `请填写至少 ${minimum} 个字符的有效说明。`
+      return
+    }
+  }
+  // 反馈、举报和申诉提交失败时保留已填写内容。异步返回不能关闭后来打开的弹窗。
+  const result = handleCreateSubmit(createKind.value, values)
+  if (!result) {
+    closeModal()
+    return
+  }
+  submitting.value = true
+  try {
+    await result
+    if (form.isConnected) closeModal()
+  } catch (err) {
+    if (form.isConnected) submitError.value = err.message || '提交失败，请稍后重试。'
+  } finally {
+    submitting.value = false
+  }
 }
 </script>
 
@@ -117,7 +143,7 @@ function onFormSubmit(event) {
         <!-- 表单：反馈 / 创建 -->
         <template v-else-if="modal.kind === 'form'">
           <p v-if="!modal.isCreate">{{ feedbackConfig?.intro }}</p>
-          <form @submit.prevent="onFormSubmit">
+          <form :key="createKind" @submit.prevent="onFormSubmit">
             <div v-for="(field, i) in formFields" :key="fieldId(i)" class="form-row">
               <label :for="fieldId(i)">
                 {{ field.label }}<template v-if="modal.isCreate && field.required">（必填）</template>
@@ -146,6 +172,8 @@ function onFormSubmit(event) {
                 :id="fieldId(i)"
                 :name="field.name"
                 :type="field.type === 'url' ? 'url' : 'text'"
+                :value="field.value"
+                :readonly="field.readonly"
                 :placeholder="field.placeholder"
                 :required="field.required"
               />
@@ -154,15 +182,16 @@ function onFormSubmit(event) {
             <div class="form-help">
               {{
                 modal.isCreate
-                  ? '本地交互原型：提交内容只保存在当前页面内存中，不会上传服务器或真正发布。正式发布需经过权限、授权和内容规则检查。'
+                  ? '提交后将发送至平台，请勿填写密码等敏感信息。'
                   : '这是本地交互预览，不会将内容发送到服务器。'
               }}
             </div>
 
+            <p v-if="submitError" role="alert" class="auth-error">{{ submitError }}</p>
             <div class="modal-actions">
               <button type="button" class="outline-btn" @click="closeModal">取消</button>
-              <button type="submit" class="solid-btn">
-                {{ modal.isCreate ? modal.schema?.submit : feedbackConfig?.submit }}
+              <button type="submit" class="solid-btn" :disabled="submitting">
+                {{ submitting ? '提交中…' : modal.isCreate ? modal.schema?.submit : feedbackConfig?.submit }}
                 <AppIcon name="i-send" />
               </button>
             </div>

@@ -58,19 +58,14 @@ const frontendFiles = []
   }
 })(frontendDir)
 
-/** 前端调用：apiFetch('/api/xxx') 或 fetch(`${API_BASE}/api/xxx`) */
+/** 直接请求、列表读取和管理员处置接口。 */
 const frontendCalls = []
 for (const f of frontendFiles) {
   const text = fs.readFileSync(f, 'utf8')
   const rel = path.relative(root, f).replace(/\\/g, '/')
-  for (const m of text.matchAll(/apiFetch\(\s*[`'"]([^`'"]+)[`'"]/g)) {
-    frontendCalls.push({ rel, method: 'POST?', raw: m[1] })
-  }
-  for (const m of text.matchAll(/apiFetch\(\s*`([^`]*\$\{[^`]*\}[^`]*)`/g)) {
-    frontendCalls.push({ rel, method: '?', raw: m[1] })
-  }
-  for (const m of text.matchAll(/method:\s*'(\w+)'[\s\S]{0,120}?apiFetch|apiFetch[\s\S]{0,200}?method:\s*'(\w+)'/g)) {
-    /* 同一个 apiFetch 调用里若有 method 则用它；这里只做粗略标注 */
+  for (const m of text.matchAll(/\b(apiFetch|useApiList|save)\(\s*[`'"]([^`'"]+)[`'"]/g)) {
+    const method = { useApiList: 'GET', save: 'PATCH' }[m[1]]
+    frontendCalls.push({ rel, method, raw: m[2] })
   }
 }
 
@@ -102,15 +97,16 @@ let checked = 0
 for (const call of frontendCalls) {
   if (!call.raw.startsWith('/api/')) continue
   checked++
-  // 该路径在后端存在吗？（只比对路径，不比对方法 —— 方法在源码里是分开传的）
+  // apiFetch 方法由调用方传入；专用封装还要匹配实际方法。
   const exists = candidates(call.raw).some((cand) =>
-    [...backendPaths].some((bp) => bp.endsWith(` ${cand}`)),
+    call.method ? backendPaths.has(`${call.method} ${cand}`) :
+      [...backendPaths].some((bp) => bp.endsWith(` ${cand}`)),
   )
   if (!exists) {
     fail(`前端调用了后端没有的路径：${call.rel} → ${call.raw}`)
   }
 }
-note(`前端共调用 ${checked} 个后端路径`)
+note(`已核对 ${checked} 处前端接口调用`)
 
 /* ── 4. 列表页必须读后端 ───────────────────────────── */
 /*

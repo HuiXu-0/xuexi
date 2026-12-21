@@ -27,17 +27,16 @@ from sqlalchemy.orm import Session
 from app.core.errors import ConflictError, ValidationFailed
 from app.models.learning import (
     CapabilityEvidence,
+    LearningActivity,
     LearningGoal,
     LearningPlan,
     LearningProfile,
     LearningTask,
     PlanStage,
+    SkillConceptRelation,
 )
 from app.models.resources import Resource
-from app.services.knowledge_service import (
-    concepts_for_skills,
-    topological_order,
-)
+from app.services.knowledge_service import topological_order
 from app.services.permission_service import UserContext, can_view_resource
 
 logger = logging.getLogger(__name__)
@@ -186,7 +185,6 @@ def build_plan_draft(
     goal: LearningGoal,
     required_skill_ids: list[str],
     plan_concepts: list[str],
-    plan_skills: list[str],
     weekly_minutes: int | None,
     stage_specs: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
@@ -199,6 +197,13 @@ def build_plan_draft(
     """
     caps = capability_map(db, ctx.user_id or "")
     ordered = topological_order(db, plan_concepts)
+    skills_by_concept: dict[str, list[str]] = {}
+    for cid, sid in db.execute(
+        select(SkillConceptRelation.concept_id, SkillConceptRelation.skill_id)
+        .where(SkillConceptRelation.skill_id.in_(required_skill_ids))
+        .order_by(SkillConceptRelation.skill_id)
+    ):
+        skills_by_concept.setdefault(cid, []).append(sid)
 
     # ── 知识路径：区分已掌握与待学 ──
     mastered = [
@@ -262,7 +267,7 @@ def build_plan_draft(
                     "estimated_minutes": task_minutes,
                     "status": "pending",
                     "concept_ids": [concept_id],
-                    "skill_ids": spec.get("skill_ids", []),
+                    "skill_ids": skills_by_concept.get(concept_id, []),
                     "resource_ids": resource_ids,
                     "completion_criteria": [
                         f"提交「{concept_name}」相关的练习或笔记",
@@ -352,6 +357,14 @@ def reconcile_llm_draft(
 
     to_learn = list(fallback["coverage"]["to_learn_concepts"])
     mastered = list(fallback["coverage"]["mastered_concepts"])
+    # 模型只安排任务；能力关联沿用服务端规则草案的知识点映射。
+    skills_by_concept = {
+        cid: task["skill_ids"]
+        for stage in fallback.get("stages", [])
+        for task in stage["tasks"]
+        for cid in task.get("concept_ids", [])
+        if task.get("skill_ids")
+    }
 
     stages_out: list[dict[str, Any]] = []
     total_minutes = 0
@@ -379,7 +392,7 @@ def reconcile_llm_draft(
             criteria = str(raw_task.get("completion_criteria") or "").strip()
             if not criteria:
                 # 没有完成标准就无法验收 —— 退回规则版的
-                criteria = "提交与该任务相关的练习或笔记，并能用���己的话解释核心概念"
+                criteria = "提交与该任务相关的练习或笔记，并能用自己的话解释核心概念"
 
             # 概念按顺序分配，保证覆盖服务端的知识路径
             concept_ids: list[str] = []
@@ -410,7 +423,7 @@ def reconcile_llm_draft(
                     "estimated_minutes": minutes,
                     "status": "pending",
                     "concept_ids": concept_ids,
-                    "skill_ids": [],
+                    "skill_ids": [sid for cid in concept_ids for sid in skills_by_concept.get(cid, [])],
                     "resource_ids": resource_ids,
                     "completion_criteria": [criteria[:300]],
                     "evidence_required": ["note_submission"],
@@ -432,7 +445,7 @@ def reconcile_llm_draft(
             }
         )
 
-    if not stages_out:
+    if not stages_out or any(cid in skills_by_concept for cid in to_learn[stage_concept_cursor:]):
         return fallback
 
     return {
@@ -493,7 +506,6 @@ def _default_stage_specs(db: Session, to_learn: list[str]) -> list[dict[str, Any
                 "title": titles[i] if i < len(titles) else f"阶段 {i + 1}",
                 "objective": objectives[i] if i < len(objectives) else "",
                 "concept_ids": group,
-                "skill_ids": [],
                 "success_criteria": ["完成本阶段全部任务", "能解释核心概念并独立完成练习"],
             }
         )
@@ -857,7 +869,8 @@ def update_task_status(
         "completed": set(),
         "skipped": {"pending"},
     }
-    task = db.get(LearningTask, task_id)
+    # 并发更新要以最新已提交状态为准，避免两次相同的进度操作产生两条活动。
+    task = db.get(LearningTask, task_id, with_for_update=True, populate_existing=True)
     if task is None:
         raise ValidationFailed("任务不存在。")
 
@@ -879,7 +892,21 @@ def update_task_status(
             f"任务不能从「{task.status}」直接变更为「{new_status}」。"
         )
 
+    previous_status = task.status
     task.status = new_status
+    db.add(
+        LearningActivity(
+            id=f"activity_{uuid.uuid4().hex[:12]}",
+            user_id=ctx.user_id or "",
+            task_id=task.id,
+            activity_type="task_status_changed",
+            detail=json.dumps(
+                {"from": previous_status, "to": new_status},
+                ensure_ascii=False,
+            ),
+            created_at=datetime.now(),
+        )
+    )
     db.commit()
     db.refresh(task)
     return task

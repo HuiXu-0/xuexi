@@ -18,9 +18,11 @@
 
 ## 人工标注怎么补
 
-把 `backend/eval/search_eval_set.json` 里的条目改一下：
+在 `backend/eval/search_eval_set.json` 中新增或修订条目：
 - `annotation_source` 改成 `"human"`
 - `expected_resource_ids` 换成人工判断的结果
+- `annotator` 填标注人或稳定匿名代号
+- `annotated_at` 填 `YYYY-MM-DD`
 - `note` 写清楚判断依据
 
 然后跑 `python scripts/run_search_eval.py --by-source` 看两边的差距。
@@ -49,6 +51,7 @@ from app.core.db import SessionLocal  # noqa: E402
 from app.models.resources import Resource  # noqa: E402
 from app.services.permission_service import load_user_context  # noqa: E402
 from app.services.resource_search_service import hybrid_search  # noqa: E402
+from scripts.search_eval_schema import validate_items  # noqa: E402
 
 OUT_PATH = Path(__file__).resolve().parent.parent / "eval" / "search_eval_set.json"
 
@@ -330,7 +333,11 @@ def build(db) -> list[dict]:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--append", action="store_true", help="追加，不覆盖已有文件")
+    ap.add_argument(
+        "--append",
+        action="store_true",
+        help="保留现有自动样本并追加新样本（默认会重建自动样本）",
+    )
     args = ap.parse_args()
 
     db = SessionLocal()
@@ -340,19 +347,50 @@ def main() -> None:
         db.close()
 
     existing: list[dict] = []
-    if args.append and OUT_PATH.exists():
+    if OUT_PATH.exists():
         existing = json.loads(OUT_PATH.read_text(encoding="utf-8"))
+        problems = validate_items(existing)
+        if problems:
+            raise SystemExit("原评估集校验失败，未覆盖文件：\n" + "\n".join(problems))
 
-    # 人工标注过的条目**绝不覆盖** —— 自动生成的期望结果不能盖掉人的判断
-    kept = [e for e in existing if e.get("annotation_source") == "human"]
-    merged = kept + items
-    for i, it in enumerate(merged, 1):
-        it["id"] = f"q{i:03d}"
+    # 追加不改变原有 ID；人工判断优先，同一查询不再额外生成自动答案。
+    merged = [e for e in existing if args.append or e["annotation_source"] == "human"]
+    occupied_ids = {e["id"] for e in merged}
+    existing_keys = {(e["category"], e["query"].strip()) for e in merged}
+    generated = {}
+    next_id = 1
+    for item in items:
+        key = (item["category"], item["query"].strip())
+        if key in existing_keys:
+            continue
+        if key in generated:
+            # 同名片段可对应多份资料，合并期望集合，不能丢掉后出现的资源。
+            previous = generated[key]
+            ids = previous["expected_resource_ids"] + item["expected_resource_ids"]
+            previous["expected_resource_ids"] = list(dict.fromkeys(ids))
+            previous["expected_empty"] = not ids
+            continue
+        while f"q{next_id:03d}" in occupied_ids:
+            next_id += 1
+        item["id"] = f"q{next_id:03d}"
+        generated[key] = item
+        merged.append(item)
+        occupied_ids.add(item["id"])
+        next_id += 1
+
+    validation_errors = validate_items(merged)
+    if validation_errors:
+        print("评估集结构无效，未覆盖现有文件：")
+        for error in validation_errors:
+            print(f"  - {error}")
+        raise SystemExit(1)
 
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    OUT_PATH.write_text(
+    temp = OUT_PATH.with_suffix(".json.tmp")
+    temp.write_text(
         json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8"
     )
+    temp.replace(OUT_PATH)
 
     by_cat: dict[str, int] = {}
     for it in merged:

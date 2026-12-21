@@ -582,7 +582,6 @@ def test_confirm_rejects_invalid_task_status_and_negative_minutes(client, db, se
 # ═════════════════════════════════════════════════════════════
 # ⑦ 结构性约束：能力位关联表不得永远是空的
 # ═════════════════════════════════════════════════════════════
-@pytest.mark.xfail(strict=True, reason="缺陷：plan_skills 收下但从不使用，任务能力关联表永远 0 行")
 def test_persisted_plan_links_tasks_to_skills(client, db, seeded):
     """落库的计划，任务必须真的关联到能力项。"""
     from app.models.learning import LearningTaskSkill
@@ -600,7 +599,30 @@ def test_persisted_plan_links_tasks_to_skills(client, db, seeded):
 
     db.expire_all()
     tasks = db.execute(select(LearningTask)).scalars().all()
-    if not tasks:
-        pytest.skip("没有任务，跳过")
-    linked = db.execute(select(LearningTaskSkill)).scalars().all()
-    assert linked, "learning_task_skills 表仍然是空的 —— 规划页选的能力项落库即丢"
+    assert len(tasks) == 3
+    assert {(t.concepts[0].concept_id, t.skills[0].skill_id) for t in tasks} == {
+        (f"kc_probe_{i}", f"sk_probe_{i}") for i in range(1, 4)
+    }
+    assert db.query(LearningTaskSkill).count() == 3
+
+
+def test_model_tasks_keep_only_selected_skills(client, db, seeded, monkeypatch):
+    _seed_knowledge(db)
+    db.add(SkillConceptRelation(id="other", skill_id="sk_probe_2", concept_id="kc_probe_1"))
+    db.commit()
+    h = _login(client, seeded, "student")
+    goal = client.post("/api/learning/goals", headers=h, json={"title": "测试目标"}).json()
+    model_task = {"title": "线性代数练习", "skill_ids": ["sk_probe_2"]}
+    monkeypatch.setattr("app.services.agent_llm.generate_plan_draft",
+                        lambda *a, **kw: {"stages": [{"tasks": [model_task]}]})
+    generated = client.post("/api/agents/learning-plans/generate", headers=h,
+                            json={"goal_id": goal["id"], "required_skill_ids": ["sk_probe_1"]})
+    data = generated.json()["data"]
+    assert data["generated_by"] == "llm"
+    saved = client.post("/api/learning/plans/confirm", headers=h,
+                        json={"goal_id": goal["id"], "draft": data["draft"]})
+    assert saved.status_code == 201, saved.text
+    plan = client.get("/api/learning/plans/" + saved.json()["plan_id"], headers=h).json()
+    task = plan["stages"][0]["tasks"][0]
+    assert task["concept_ids"] == ["kc_probe_1"]
+    assert task["skill_ids"] == ["sk_probe_1"]

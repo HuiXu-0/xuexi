@@ -297,6 +297,16 @@ CREATE TABLE IF NOT EXISTS resource_tags (
   CONSTRAINT fk_resource_tags_tag FOREIGN KEY (tag_id) REFERENCES tags(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS resource_favorites (
+  user_id     VARCHAR(64) NOT NULL,
+  resource_id VARCHAR(64) NOT NULL,
+  created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_id, resource_id),
+  KEY ix_resource_favorites_resource (resource_id),
+  CONSTRAINT fk_resource_favorites_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  CONSTRAINT fk_resource_favorites_resource FOREIGN KEY (resource_id) REFERENCES resources(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 -- 向量分片（MySQL 无原生向量类型，embedding 存 JSON）
 CREATE TABLE IF NOT EXISTS resource_embedding_chunks (
   id              VARCHAR(64) NOT NULL,
@@ -334,6 +344,7 @@ CREATE TABLE IF NOT EXISTS forum_join_requests (
 
 CREATE TABLE IF NOT EXISTS teacher_notices (
   id             VARCHAR(64)  NOT NULL,
+  group_id       VARCHAR(64)  NULL,
   title          VARCHAR(255) NOT NULL,
   publisher      VARCHAR(128) NULL,
   publisher_unit VARCHAR(128) NULL,
@@ -347,7 +358,9 @@ CREATE TABLE IF NOT EXISTS teacher_notices (
   expires_at     DATETIME     NULL,
   created_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
-  KEY ix_teacher_notices_state (state)
+  KEY ix_teacher_notices_group (group_id),
+  KEY ix_teacher_notices_state (state),
+  CONSTRAINT fk_teacher_notices_group FOREIGN KEY (group_id) REFERENCES forum_groups(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS teacher_questions (
@@ -478,6 +491,9 @@ CREATE TABLE IF NOT EXISTS reports (
   target_id   VARCHAR(64) NOT NULL,
   reason      TEXT        NOT NULL,
   status      VARCHAR(32) NOT NULL DEFAULT 'submitted',
+  reviewed_by VARCHAR(64) NULL,
+  reviewed_at DATETIME    NULL,
+  resolution_note TEXT    NULL,
   created_at  DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   KEY ix_reports_target (target_type, target_id),
@@ -490,6 +506,9 @@ CREATE TABLE IF NOT EXISTS appeals (
   appellant_id VARCHAR(64) NULL,
   reason       TEXT        NOT NULL,
   status       VARCHAR(32) NOT NULL DEFAULT 'submitted',
+  reviewed_by  VARCHAR(64) NULL,
+  reviewed_at  DATETIME    NULL,
+  resolution_note TEXT     NULL,
   created_at   DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   KEY ix_appeals_case (case_id),

@@ -203,9 +203,24 @@ def analyze_content(
 ) -> dict[str, Any]:
     """语义风险分析。返回字段与 `moderation_service.analyze_case` 期望的一致。"""
     body = "\n\n".join(f"[{k}]\n{v}" for k, v in fields.items() if v)
+    # 管理员当前启用的语义规则进入每次审核提示词；规则版本与正文同源，
+    # 编辑或回滚后下一次审核立即使用数据库中的新版本。
+    from app.services.moderation_rules import get_enabled_rules
+
+    active_rules = [
+        rule for rule in get_enabled_rules(db)
+        if rule.rule_type == "semantic" and rule.body.strip()
+    ]
+    rules_text = "\n".join(
+        f"- {rule.name}（范围：{rule.scope or '全部文字字段'}；级别：{rule.severity}）：{rule.body.strip()}"
+        for rule in active_rules
+    )
+    system_prompt = _MODERATION_SYSTEM
+    if rules_text:
+        system_prompt += "\n\n当前平台启用的审核规则（必须逐条参考，引用原文证据）：\n" + rules_text
     reply = llm_service.chat(
         db,
-        system=_MODERATION_SYSTEM,
+        system=system_prompt,
         user=f"待审核内容：\n\n{body}",
         max_tokens=1200,
         temperature=0.0,

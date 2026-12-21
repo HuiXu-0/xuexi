@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, computed, ref } from 'vue'
+import { onMounted, computed, ref, reactive } from 'vue'
 import AdminShell from '../../components/AdminShell.vue'
 import { useApiList } from '../../composables/useApiList.js'
 import AppIcon from '../../components/AppIcon.vue'
@@ -7,6 +7,7 @@ import AdminReasonForm from '../../components/AdminReasonForm.vue'
 import { adminStore, applyAdminAction } from '../../stores/admin.js'
 import { ruleSeeds, ruleStates, ruleMeta } from '../../data/admin.js'
 import { showToast } from '../../composables/useToast.js'
+import { apiFetch } from '../../services/api.js'
 
 /**
  * ⑥ 审核规则管理（设计书 §7.6）。
@@ -27,9 +28,16 @@ function mapRemoteRule(r) {
     scope: r.scope || '全部提交字段',
     hits: 0,
     falsePositives: 0,
-    state: r.enabled ? 'active' : 'draft',
+    state: r.enabled ? 'active' : 'disabled',
     version: 'v' + (r.version || 1),
     body: r.body || '',
+    versions: r.versions || [],
+    history: (r.versions || []).map((version) => ({
+      time: version.created_at || '',
+      version: `v${version.version}`,
+      action: '版本',
+      reason: version.change_reason || '',
+    })),
   }
 }
 
@@ -58,6 +66,8 @@ const rules = computed(() => {
       hits: rt.hits ?? r.hits,
       falsePositives: rt.falsePositives ?? r.falsePositives,
       history: rt.history || [],
+      versions: r.versions || [],
+      body: r.body || '',
     }
   })
   if (listError.value) return local
@@ -85,6 +95,7 @@ const stats = computed(() => [
 
 /* ---------- 操作 ---------- */
 const pending = ref({ id: '', action: '' })
+const ruleDrafts = reactive({})
 
 const actionDef = {
   update: {
@@ -126,6 +137,7 @@ const actionDef = {
 
 function ask(rule, action) {
   pending.value = { id: rule.id, action }
+  ruleDrafts[rule.id] = rule.body || ''
 }
 
 function cancel() {
@@ -139,41 +151,36 @@ async function confirm({ reason, caseNo }) {
   const def = actionDef[action]
   if (!def) return
 
-  const res = await applyAdminAction({
-    type: def.type,
-    target: `${rule.name} ${rule.version}`,
-    reason,
-    caseNo: caseNo || rule.id,
-    mutate: () => {
-      const now = new Date().toISOString().slice(0, 16).replace('T', ' ')
-      const cur = adminStore.ruleStates[rule.id] || {}
-      const history = [...(cur.history || [])]
-
-      if (action === 'update') {
-        history.push({ time: now, version: rule.version, action: '修改', reason })
-      } else if (action === 'rollback') {
-        history.push({ time: now, version: rule.version, action: '回滚', reason })
-      } else if (action === 'disable') {
-        history.push({ time: now, version: rule.version, action: '停用', reason })
-      } else if (action === 'enable') {
-        history.push({ time: now, version: rule.version, action: '启用', reason })
-      } else if (action === 'sample') {
-        history.push({ time: now, version: rule.version, action: '抽查', reason })
-      }
-
-      adminStore.ruleStates[rule.id] = {
-        ...cur,
-        state:
-          action === 'disable' ? 'disabled' : action === 'enable' ? 'active' : cur.state || rule.state,
-        version: cur.version || rule.version,
-        history,
-      }
-      return action === 'sample' ? '抽查完成' : `规则状态变更为「${ruleMeta(action === 'disable' ? 'disabled' : 'active').label}」`
-    },
-  })
-
-  cancel()
-  showToast(res.ok ? res.message : res.message)
+  try {
+    if (action === 'sample') {
+      await applyAdminAction({
+        type: def.type, target: `${rule.name} ${rule.version}`, reason, caseNo: caseNo || rule.id,
+        mutate: () => '抽查记录已写入审计日志；命中样本查看仍需后续接入。',
+      })
+      cancel()
+      showToast('抽查操作已记录。')
+      return
+    }
+    const body = {
+      reason,
+      ...(action === 'update' ? { body: (ruleDrafts[rule.id] || '').trim() } : {}),
+      ...(action === 'disable' ? { enabled: false } : {}),
+      ...(action === 'enable' ? { enabled: true } : {}),
+      ...(action === 'rollback'
+        ? { rollback_version: Math.max(1, Number(String(rule.version).replace(/^v/, '')) - 1) }
+        : {}),
+    }
+    if (action === 'update' && !body.body) {
+      showToast('规则内容不能为空。')
+      return
+    }
+    await apiFetch(`/api/admin/rules/${encodeURIComponent(rule.id)}`, { method: 'PATCH', body })
+    await loadList()
+    cancel()
+    showToast('规则已保存到服务器。')
+  } catch (error) {
+    showToast(`规则操作失败：${error.message || '请稍后重试'}`)
+  }
 }
 </script>
 
@@ -218,17 +225,29 @@ async function confirm({ reason, caseNo }) {
           误判反馈：{{ r.falsePositives }}（{{ fpRate(r) }}%）
         </span>
       </div>
+      <details class="mt-12">
+        <summary>查看当前规则内容</summary>
+        <pre class="review-snippet">{{ r.body || '当前规则未填写正文。' }}</pre>
+      </details>
 
       <p v-if="fpRate(r) >= 15" class="review-snippet">
         误判率偏高，可能存在把技术讨论或教学引用误判为违规的情况。
         建议先抽查命中样本，再决定是调整规则还是暂时停用。
       </p>
+      <div v-if="pending.id === r.id && pending.action === 'update'" class="form-row mt-12">
+        <label :for="`ruleBody-${r.id}`">规则内容</label>
+        <textarea :id="`ruleBody-${r.id}`" v-model="ruleDrafts[r.id]" class="textarea-md" />
+        <small v-if="r.type === '确定性规则'">
+          配置格式：limit=20000、threshold=3、blocked_domains=example.test,other.test；
+          必填规则可配置 required_fields=title 和 require_any=body,url。
+        </small>
+      </div>
 
       <div class="review-actions">
         <button class="mini-btn" @click="ask(r, 'update')">修改规则</button>
         <button v-if="r.state === 'active'" class="mini-btn" @click="ask(r, 'disable')">停用</button>
         <button v-else class="mini-btn" @click="ask(r, 'enable')">启用</button>
-        <button class="mini-btn" @click="ask(r, 'rollback')">回滚</button>
+        <button v-if="r.versions.length > 1" class="mini-btn" @click="ask(r, 'rollback')">回滚到上一版本</button>
         <button class="mini-btn" @click="ask(r, 'sample')">抽查样本</button>
       </div>
 

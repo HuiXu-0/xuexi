@@ -11,18 +11,22 @@
 from __future__ import annotations
 
 import json
+import uuid
+from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 
 from app.api.deps import CurrentUser, DbSession, RequiredUser
 from app.core.envelope import AgentEnvelope, envelope, safe_fallback
 from app.core.errors import PermissionDenied
-from app.models.moderation import ModerationCase, ModerationReview
+from app.models.moderation import Appeal, ModerationCase, ModerationReview
 from app.models.resources import Resource
 from app.services import agent_llm
 from app.services import moderation_service as svc
+from app.services.audit_service import record_audit
 
 router = APIRouter(prefix="/api/moderation", tags=["moderation"])
 AGENT_KEY = "moderation_agent"
@@ -108,7 +112,135 @@ class ReviewRequest(BaseModel):
 
 
 class AppealRequest(BaseModel):
-    reason: str = ""
+    model_config = ConfigDict(str_strip_whitespace=True)
+    reason: str = Field(min_length=5, max_length=4000)
+
+
+@router.post("/cases/{case_id}/appeal", status_code=201)
+def create_appeal(
+    case_id: str,
+    payload: AppealRequest,
+    ctx: RequiredUser,
+    db: DbSession,
+) -> dict[str, Any]:
+    """内容提交者对拒绝或退回决定提出申诉。"""
+    case = db.execute(
+        select(ModerationCase)
+        .where(ModerationCase.id == case_id)
+        .with_for_update()
+    ).scalar_one_or_none()
+    if case is None:
+        raise HTTPException(status_code=404, detail="审核案件不存在")
+    if case.submitter_id != ctx.user_id:
+        raise HTTPException(status_code=403, detail="只有该内容的提交者可以申诉")
+    if case.status not in {"rejected", "returned_to_author"}:
+        raise HTTPException(status_code=409, detail="当前审核状态不支持提交申诉")
+
+    pending = db.execute(
+        select(Appeal.id).where(
+            Appeal.case_id == case_id,
+            Appeal.status == "submitted",
+        )
+    ).scalar_one_or_none()
+    if pending:
+        raise HTTPException(status_code=409, detail="该案件已有一条待处理申诉")
+
+    appeal = Appeal(
+        id=f"ap_{uuid.uuid4().hex[:12]}",
+        case_id=case_id,
+        appellant_id=ctx.user_id,
+        reason=payload.reason.strip(),
+        status="submitted",
+        created_at=datetime.now(),
+    )
+    db.add(appeal)
+    case.status = "appealed"
+    db.flush()
+    record_audit(
+        db,
+        actor_type="user",
+        actor_id=ctx.user_id,
+        action="moderation.appeal.submit",
+        target_type=case.content_type,
+        target_id=case.content_id,
+        reason=payload.reason.strip()[:200],
+        result="申诉已提交，等待管理员复核",
+        case_no=case_id,
+    )
+    return {
+        "appeal_id": appeal.id,
+        "case_id": case_id,
+        "status": appeal.status,
+        "created_at": appeal.created_at.isoformat(),
+    }
+
+
+@router.get("/appeals/mine")
+def list_my_appeals(ctx: RequiredUser, db: DbSession) -> dict[str, Any]:
+    rows = db.execute(
+        select(Appeal)
+        .where(Appeal.appellant_id == ctx.user_id)
+        .order_by(Appeal.created_at.desc())
+        .limit(100)
+    ).scalars().all()
+    return {
+        "total": len(rows),
+        "items": [
+            {
+                "appeal_id": row.id,
+                "case_id": row.case_id,
+                "reason": row.reason,
+                "status": row.status,
+                "resolution_note": row.resolution_note or "",
+                "created_at": row.created_at.isoformat() if row.created_at else None,
+                "reviewed_at": row.reviewed_at.isoformat() if row.reviewed_at else None,
+            }
+            for row in rows
+        ],
+    }
+
+
+@router.get("/cases/mine")
+def list_my_cases(ctx: RequiredUser, db: DbSession) -> dict[str, Any]:
+    """列出当前用户提交的审核案件，供个人中心展示申诉入口。"""
+    rows = db.execute(
+        select(ModerationCase)
+        .where(ModerationCase.submitter_id == ctx.user_id)
+        .order_by(ModerationCase.created_at.desc())
+        .limit(100)
+    ).scalars().all()
+    # 只展示本次退回/拒绝的理由，不把早期处置或内部备注当作当前决定。
+    actionable = {c.id: c.status for c in rows if c.status in {"rejected", "returned_to_author"}}
+    reasons = {}
+    if actionable:
+        reviews = db.scalars(
+            select(ModerationReview)
+            .where(ModerationReview.case_id.in_(actionable), ModerationReview.action.in_(("return", "reject")))
+            .order_by(ModerationReview.created_at.desc(), ModerationReview.id.desc())
+        )
+        for review in reviews:
+            expected = "reject" if actionable[review.case_id] == "rejected" else "return"
+            if review.action == expected:
+                reasons.setdefault(review.case_id, review.reason)
+        for case in rows:
+            if case.status == "rejected" and case.id not in reasons:
+                reasons[case.id] = next(
+                    (d.reasoning for d in case.decisions if d.decision == "REJECT"), ""
+                )
+    return {
+        "total": len(rows),
+        "items": [
+            {
+                "case_id": row.id,
+                "content_type": row.content_type,
+                "content_id": row.content_id,
+                "reason": reasons.get(row.id) or "",
+                "status": row.status,
+                "created_at": row.created_at.isoformat() if row.created_at else None,
+            }
+            for row in rows
+        ],
+    }
 
 
 @router.post("/check", response_model=AgentEnvelope)
@@ -262,9 +394,11 @@ def review(
     **这是唯一能改变内容状态的入口**（设计书 §5.9）。
     教师的动作会被限制在 §5.12 的 5 种之内，且校验授权范围。
     """
-    case = db.get(ModerationCase, case_id)
+    case = db.get(ModerationCase, case_id, with_for_update=True)
     if case is None:
         raise HTTPException(status_code=404, detail="审核案件不存在")
+    if case.status == "appealed":
+        raise HTTPException(status_code=409, detail="申诉尚未裁决，请先完成申诉复核。")
 
     actor_type = "admin" if ctx.is_admin else "teacher"
     agent_decision = case.decisions[-1].decision if case.decisions else None

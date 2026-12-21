@@ -79,8 +79,9 @@ const stats = computed(() => {
       value:
         (o.moderation?.pending || 0) +
         (o.moderation?.open_reports || 0) +
+        (o.moderation?.open_appeals || 0) +
         (o.moderation?.open_feedback || 0),
-      note: '待审案件 + 待处理举报 + 待分诊反馈',
+      note: '待审案件、举报、申诉和未结反馈',
     },
     {
       label: '已发布内容',

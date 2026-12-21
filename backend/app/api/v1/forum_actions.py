@@ -46,7 +46,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import DbSession, RequiredUser
 from app.models.resources import ForumGroup, ForumGroupMember, ForumPost
-from app.models.teacher_ops import ForumJoinRequest
+from app.models.teacher_ops import ForumJoinRequest, TeacherNotice
 from app.models.users import ScopeGrant, User, UserCapability
 from app.core.errors import PermissionDenied
 from app.services.audit_service import record_audit
@@ -282,6 +282,11 @@ class GroupUpdate(BaseModel):
     status: str | None = None  # active / archived
 
 
+class GroupNoticeCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=255)
+    body: str = Field(default="", max_length=10000)
+
+
 @router.patch("/groups/{group_id}")
 def update_group(
     group_id: str,
@@ -347,6 +352,64 @@ def update_group(
         "join_policy": group.join_policy,
         "message": "小组信息已保存。",
     }
+
+
+@router.get("/groups/{group_id}/notices")
+def list_group_notices(group_id: str, ctx: RequiredUser, db: DbSession) -> dict[str, Any]:
+    _require_login(ctx)
+    group = db.get(ForumGroup, group_id)
+    if group is None:
+        raise HTTPException(status_code=404, detail="小组不存在")
+    if not _can_manage(db, ctx, group):
+        raise HTTPException(status_code=403, detail="只有小组管理者可以查看管理公告")
+    rows = db.execute(
+        select(TeacherNotice)
+        .where(TeacherNotice.group_id == group_id)
+        .order_by(TeacherNotice.published_at.desc())
+    ).scalars().all()
+    return {"items": [
+        {
+            "id": row.id, "title": row.title, "body": row.body or "",
+            "pinned": bool(row.pinned), "state": row.state,
+            "published_at": row.published_at.isoformat() if row.published_at else None,
+        }
+        for row in rows
+    ]}
+
+
+@router.post("/groups/{group_id}/notices", status_code=201)
+def publish_group_notice(
+    group_id: str, payload: GroupNoticeCreate, ctx: RequiredUser, db: DbSession
+) -> dict[str, Any]:
+    _require_login(ctx)
+    group = db.get(ForumGroup, group_id)
+    if group is None:
+        raise HTTPException(status_code=404, detail="小组不存在")
+    if not _can_manage(db, ctx, group):
+        raise HTTPException(status_code=403, detail="只有小组管理者可以发布小组公告")
+    row = TeacherNotice(
+        id=f"notice_{uuid.uuid4().hex[:12]}",
+        group_id=group_id,
+        title=payload.title.strip(),
+        body=payload.body.strip(),
+        publisher=ctx.display_name or "小组管理者",
+        publisher_unit=group.name,
+        importance="normal",
+        visibility=group.visibility,
+        pinned=True,
+        state="published",
+        published_at=datetime.now(),
+        created_at=datetime.now(),
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    record_audit(
+        db, actor_type="user", actor_id=ctx.user_id, action="forum.group_notice_publish",
+        target_type="teacher_notice", target_id=row.id, reason="发布小组置顶公告",
+        result=f"{group.name}：{row.title}",
+    )
+    return {"id": row.id, "title": row.title, "pinned": True, "state": row.state}
 
 
 # ══════════════════════════════════════════════════════════════

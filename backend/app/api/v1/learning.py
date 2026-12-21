@@ -14,7 +14,8 @@ from pydantic import BaseModel, Field
 from app.api.deps import CurrentUser, DbSession, RequiredUser
 from app.core.envelope import AgentEnvelope, envelope
 from app.core.errors import ConflictError
-from app.models.learning import LearningGoal, LearningPlan
+from app.models.learning import LearningActivity, LearningGoal, LearningPlan
+from app.models.users import User
 from app.services import agent_llm, llm_service
 from app.services import learning_service as svc
 from app.services.knowledge_service import concepts_for_skills
@@ -30,6 +31,7 @@ AGENT_KEY = "learning_planning_agent"
 class ProfileUpdate(BaseModel):
     basics: dict[str, Any] = Field(default_factory=dict)
     preferences: dict[str, Any] = Field(default_factory=dict)
+    display_name: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class GoalCreate(BaseModel):
@@ -70,15 +72,18 @@ class PlanAdjustRequest(BaseModel):
 @router.get("/profile")
 def get_profile(ctx: RequiredUser, db: DbSession) -> dict[str, Any]:
     profile = svc.get_profile(db, ctx.user_id or "")
+    user = db.get(User, ctx.user_id or "")
     if profile is None:
         return {
             "user_id": ctx.user_id,
+            "display_name": user.display_name if user else "",
             "profile_version": 0,
             "basics": {},
             "preferences": {},
         }
     return {
         "user_id": profile.user_id,
+        "display_name": user.display_name if user else "",
         "profile_version": profile.profile_version,
         "basics": json.loads(profile.basics or "{}"),
         "preferences": json.loads(profile.preferences or "{}"),
@@ -90,9 +95,17 @@ def get_profile(ctx: RequiredUser, db: DbSession) -> dict[str, Any]:
 def update_profile(
     payload: ProfileUpdate, ctx: RequiredUser, db: DbSession
 ) -> dict[str, Any]:
+    user = db.get(User, ctx.user_id or "")
+    if user is None:
+        raise HTTPException(status_code=404, detail="账号不存在")
+    if payload.display_name is not None:
+        user.display_name = payload.display_name.strip()
+        if not user.display_name:
+            raise HTTPException(status_code=422, detail="显示名称不能为空")
     profile = svc.upsert_profile(db, ctx.user_id or "", payload.basics, payload.preferences)
     return {
         "user_id": profile.user_id,
+        "display_name": user.display_name,
         "profile_version": profile.profile_version,
         "basics": json.loads(profile.basics or "{}"),
         "preferences": json.loads(profile.preferences or "{}"),
@@ -114,6 +127,29 @@ def list_evidence(ctx: RequiredUser, db: DbSession) -> list[dict[str, Any]]:
             "observed_at": ev.observed_at.isoformat(),
         }
         for ev in svc.list_evidence(db, ctx.user_id or "")
+    ]
+
+
+@router.get("/activities")
+def list_activities(ctx: RequiredUser, db: DbSession) -> list[dict[str, Any]]:
+    """当前用户的任务状态活动记录；不把活动自动解释为能力掌握证据。"""
+    from sqlalchemy import select
+
+    rows = db.execute(
+        select(LearningActivity)
+        .where(LearningActivity.user_id == ctx.user_id)
+        .order_by(LearningActivity.created_at.desc())
+        .limit(100)
+    ).scalars().all()
+    return [
+        {
+            "id": row.id,
+            "task_id": row.task_id,
+            "activity_type": row.activity_type,
+            "detail": json.loads(row.detail or "{}"),
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+        }
+        for row in rows
     ]
 
 
@@ -255,7 +291,6 @@ def generate_plan(
         goal=goal,
         required_skill_ids=skill_ids,
         plan_concepts=plan_concepts,
-        plan_skills=skill_ids,
         weekly_minutes=payload.weekly_available_minutes or goal.weekly_available_minutes,
     )
 
@@ -374,6 +409,8 @@ def _serialize_plan(db: Session, plan: LearningPlan) -> dict[str, Any]:
                         "status": t.status,
                         "completion_criteria": json.loads(t.completion_criteria or "[]"),
                         "resource_ids": [rt.resource_id for rt in t.resources],
+                        "concept_ids": [link.concept_id for link in t.concepts],
+                        "skill_ids": sorted(link.skill_id for link in t.skills),
                     }
                     for t in tasks
                 ],

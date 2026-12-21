@@ -355,16 +355,41 @@ export async function addFeedback(values, kind = 'platform_content') {
     reason_text: values.reasonText || '',
     severity: values.severity || 'low',
   }
-  try {
-    const created = await apiFetch('/api/feedback', { method: 'POST', body: payload })
-    showToast(created.message || '反馈已提交，管理员会分诊处理。')
-    /* 让个人中心的「我的反馈」列表立刻能看到 */
-    bumpFeedbackData()
-  } catch (err) {
-    showToast(
-      `反馈未保存到服务器（${err?.message || '后端不可达'}），请稍后重试。`
-    )
-  }
+  const created = await apiFetch('/api/feedback', { method: 'POST', body: payload })
+  showToast(`反馈已提交（${created.feedback_id}），可在个人中心查看进度。`)
+  bumpFeedbackData()
+}
+
+export async function addReport(values) {
+  const created = await apiFetch('/api/reports', {
+    method: 'POST',
+    body: {
+      target_type: values.targetType,
+      target_reference: values.targetId.trim(),
+      reason: values.reasonText,
+    },
+  })
+  showToast(`举报已提交（${created.report_id}），可在个人中心查看进度。`)
+  bumpFeedbackData()
+}
+
+export async function addModerationAppeal(values) {
+  const caseId = values.caseId.trim()
+  const created = await apiFetch(`/api/moderation/cases/${encodeURIComponent(caseId)}/appeal`, {
+    method: 'POST',
+    body: { reason: values.reasonText },
+  })
+  showToast(`申诉已提交（${created.appeal_id}），管理员会复核处理。`)
+  bumpFeedbackData()
+}
+
+function submitBug(values) {
+  const reasonText = [
+    values.reasonText,
+    values.page.trim() && `发生页面：${values.page.trim()}`,
+    values.steps.trim() && `复现步骤：${values.steps.trim()}`,
+  ].filter(Boolean).join('\n')
+  return addFeedback({ reasonCode: 'bug_report', reasonText }, 'feature_suggestion')
 }
 
 /** ModalHost 表单提交时按 kind 分派 */
@@ -377,6 +402,9 @@ export function handleCreateSubmit(kind, values) {
   else if (kind === 'competition') addDemoCompetition(values)
   else if (kind === 'case') addDemoCase(values)
   else if (kind === 'recommendation') addDemoRecommendation(values)
-  else if (kind === 'feedbackContent') addFeedback(values, 'platform_content')
-  else if (kind === 'feedbackSuggest') addFeedback(values, 'feature_suggestion')
+  else if (kind === 'feedbackContent') return addFeedback(values, 'platform_content')
+  else if (kind === 'feedbackSuggest') return addFeedback(values, 'feature_suggestion')
+  else if (kind === 'feedbackBug') return submitBug(values)
+  else if (kind === 'reportContent') return addReport(values)
+  else if (kind === 'moderationAppeal') return addModerationAppeal(values)
 }

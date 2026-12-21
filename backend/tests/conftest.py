@@ -9,8 +9,7 @@
 **前置**：MySQL 已安装并已建库（见 backend/README.md）。
 未连通时整个测试套件自动 skip，不会误报失败。
 
-    DATABASE_URL=mysql+pymysql://campus:campus_pwd@127.0.0.1:3306/campus_platform \
-        python -m pytest tests/ -v
+    python -m pytest tests/ -v
 """
 
 from __future__ import annotations
@@ -30,7 +29,7 @@ os.environ.setdefault("SECRET_KEY", "test-secret-key-not-for-production")
 os.environ.setdefault("APP_ENV", "test")
 
 from fastapi.testclient import TestClient  # noqa: E402
-from sqlalchemy import create_engine, text  # noqa: E402
+from sqlalchemy import create_engine, make_url, text  # noqa: E402
 from sqlalchemy.exc import SQLAlchemyError  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
 
@@ -48,6 +47,8 @@ from app.models.users import (  # noqa: E402
 from app.services.auth_service import hash_password  # noqa: E402
 
 TEST_DB_URL = os.environ["DATABASE_URL"]
+if make_url(TEST_DB_URL).database != "campus_platform_test" or os.environ["APP_ENV"] != "test":
+    raise pytest.UsageError("测试会重建表，只允许在 APP_ENV=test 的 campus_platform_test 运行。")
 
 
 def _mysql_available() -> tuple[bool, str]:
@@ -60,7 +61,8 @@ def _mysql_available() -> tuple[bool, str]:
             connect_args={"connect_timeout": 3},
         )
         with eng.connect() as conn:
-            conn.execute(text("SELECT 1"))
+            if conn.scalar(text("SELECT DATABASE()")) != "campus_platform_test":
+                raise pytest.UsageError("实际连接的数据库不是 campus_platform_test，停止测试。")
         eng.dispose()
         return True, ""
     except SQLAlchemyError as exc:
@@ -71,7 +73,7 @@ _MYSQL_OK, _MYSQL_ERR = _mysql_available()
 
 _SKIP_REASON = (
     f"MySQL 不可用，跳过整个测试套件。\n"
-    f"  连接串: {TEST_DB_URL}\n"
+    f"  连接串: {make_url(TEST_DB_URL)}\n"
     f"  原因: {_MYSQL_ERR}\n"
     f"  请先安装 MySQL 并执行 scripts/schema.sql 建库（见 backend/README.md）。"
 )
@@ -88,7 +90,7 @@ def engine():
         if os.environ.get("CI"):
             pytest.exit(
                 "CI 环境下 MySQL 不可用，测试无法进行：\n" f"  {_MYSQL_ERR}\n"
-                f"  连接串: {TEST_DB_URL}",
+                f"  连接串: {make_url(TEST_DB_URL)}",
                 returncode=1,
             )
         pytest.skip(_SKIP_REASON, allow_module_level=True)

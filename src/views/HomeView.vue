@@ -518,8 +518,8 @@ function discoverAll() {
         </div>
       </div>
       <div class="feedback-actions">
-        <button class="outline-btn" data-modal="bug">提交 Bug 反馈</button>
-        <button class="solid-btn" data-modal="suggestion">
+        <button class="outline-btn" data-create="feedbackBug">提交 Bug 反馈</button>
+        <button class="solid-btn" data-create="feedbackSuggest">
           提出功能建议 <AppIcon name="i-arrow" />
         </button>
       </div>

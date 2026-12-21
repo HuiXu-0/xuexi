@@ -118,6 +118,16 @@ export const createSchemas = {
    *   feedbackSuggest  → feature_suggestion（功能建议）
    * 第三类「对 Agent 判定的反馈」（agent_result）在内容被拒时给出入口。
    */
+  feedbackBug: {
+    title: '提交 Bug 反馈',
+    subtitle: '请勿填写密码、个人联系方式等敏感信息',
+    submit: '提交反馈',
+    fields: [
+      { name: 'page', label: '发生页面', placeholder: '例如：学习笔记' },
+      { name: 'reasonText', label: '问题描述', type: 'textarea', placeholder: '描述实际表现和预期结果', required: true },
+      { name: 'steps', label: '复现步骤', type: 'textarea', placeholder: '如何重现问题（选填）' },
+    ],
+  },
   feedbackContent: {
     title: '反馈平台内容',
     subtitle: '内容有问题时提交，管理员会分诊处理',
@@ -154,6 +164,28 @@ export const createSchemas = {
         ['medium', '一般'],
         ['high', '很需要'],
       ] },
+    ],
+  },
+  reportContent: {
+    title: '举报平台内容',
+    subtitle: '只提交可核实的内容问题，管理员会按平台规则处理',
+    submit: '提交举报',
+    fields: [
+      { name: 'targetType', label: '内容类型', type: 'select', options: [
+        ['resource', '学习资源 / 笔记 / 案例'],
+        ['forum_post', '论坛帖子或回复'],
+      ] },
+      { name: 'targetId', label: '内容 ID 或完整标题', placeholder: '填写内容 ID，或输入完整标题', required: true },
+      { name: 'reasonText', label: '举报理由', type: 'textarea', placeholder: '说明具体问题和可核实依据', required: true },
+    ],
+  },
+  moderationAppeal: {
+    title: '提交审核申诉',
+    subtitle: '仅内容提交者可对拒绝或退回决定提出申诉',
+    submit: '提交申诉',
+    fields: [
+      { name: 'caseId', label: '审核案件 ID', placeholder: '填写审核案件编号', required: true },
+      { name: 'reasonText', label: '申诉理由', type: 'textarea', placeholder: '说明你认为原决定需要复核的事实与依据', required: true },
     ],
   },
 }

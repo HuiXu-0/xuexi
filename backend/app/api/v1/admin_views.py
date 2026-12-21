@@ -25,6 +25,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import DbSession, RequiredUser
+from app.api.v1.feedback import feedback_kind
 from app.models.agent_ops import AgentConfig, AgentFeedback, AgentRun
 from app.models.audit import AuditEvent
 from app.models.llm_providers import LlmProvider
@@ -35,9 +36,10 @@ from app.models.moderation import (
     ModerationRuleVersion,
     Report,
 )
-from app.models.resources import Resource, ResourceOfficialNotice
+from app.models.resources import Category, Resource, ResourceOfficialNotice, ResourceTag, Tag
 from app.models.users import User
 from app.services.audit_service import record_audit
+from app.services.moderation_rules import create_rule_version
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -114,7 +116,8 @@ def overview(ctx: RequiredUser, db: DbSession) -> dict[str, Any]:
             "pending": case_by_status.get("pending_human_review", 0)
             + case_by_status.get("created", 0),
             "open_reports": count(Report, Report.status.in_(("submitted", "reviewing"))),
-            "open_feedback": count(AgentFeedback, AgentFeedback.status == "new"),
+            "open_appeals": count(Appeal, Appeal.status == "submitted"),
+            "open_feedback": count(AgentFeedback, AgentFeedback.status.in_(("new", "triaged"))),
         },
         "agent": {
             "runs_total": runs_total,
@@ -188,6 +191,7 @@ def list_feedback(
     items = [
         {
             "feedback_id": f.id,
+            "kind": feedback_kind(f),
             "agent_name": f.agent_name,
             "target_type": f.target_type,
             "target_id": f.target_id,
@@ -198,6 +202,8 @@ def list_feedback(
             "rule_version": f.rule_version,
             "severity": f.severity,
             "status": f.status,
+            "triaged_by": f.triaged_by,
+            "triaged_at": f.triaged_at.isoformat() if f.triaged_at else None,
             "resolution_note": f.resolution_note or "",
             "user_id": f.user_id,
             "created_at": f.created_at.isoformat() if f.created_at else None,
@@ -205,6 +211,77 @@ def list_feedback(
         for f in rows
     ]
     return {"total": len(items), "items": items, "limit": limit, "offset": offset}
+
+
+class FeedbackTriageRequest(BaseModel):
+    """管理员更新反馈分诊状态。"""
+
+    status: str = Field(min_length=1, max_length=32)
+    resolution_note: str = Field(default="", max_length=4000)
+
+
+@router.patch("/feedback/{feedback_id}")
+def triage_feedback(
+    feedback_id: str,
+    payload: FeedbackTriageRequest,
+    ctx: RequiredUser,
+    db: DbSession,
+) -> dict[str, Any]:
+    """持久化反馈分诊状态与处理结论。"""
+    _require_admin(ctx)
+    if payload.status not in {"triaged", "resolved", "rejected"}:
+        raise HTTPException(
+            status_code=422,
+            detail="反馈状态只能更新为 triaged / resolved / rejected",
+        )
+
+    feedback = db.execute(
+        select(AgentFeedback)
+        .where(AgentFeedback.id == feedback_id)
+        .with_for_update()
+    ).scalar_one_or_none()
+    if feedback is None:
+        raise HTTPException(status_code=404, detail="反馈不存在")
+
+    allowed_next = {
+        "new": {"triaged", "rejected"},
+        "triaged": {"resolved", "rejected"},
+    }
+    if payload.status not in allowed_next.get(feedback.status, set()):
+        raise HTTPException(
+            status_code=409,
+            detail=f"反馈不能从「{feedback.status}」变更为「{payload.status}」。",
+        )
+
+    note = payload.resolution_note.strip()
+    if payload.status in {"resolved", "rejected"} and not note:
+        raise HTTPException(
+            status_code=422,
+            detail="处理完成或驳回反馈时必须填写处理说明。",
+        )
+
+    feedback.status = payload.status
+    feedback.triaged_by = ctx.user_id
+    feedback.triaged_at = datetime.now()
+    feedback.resolution_note = note or feedback.resolution_note
+    record_audit(
+        db,
+        actor_type="user",
+        actor_id=ctx.user_id,
+        action=f"feedback.{payload.status}",
+        target_type="agent_feedback",
+        target_id=feedback.id,
+        reason=note or f"反馈状态变更为 {payload.status}",
+        result=f"反馈状态已更新为 {payload.status}",
+        case_no=feedback.id,
+    )
+    return {
+        "feedback_id": feedback.id,
+        "status": feedback.status,
+        "triaged_by": feedback.triaged_by,
+        "triaged_at": feedback.triaged_at.isoformat() if feedback.triaged_at else None,
+        "resolution_note": feedback.resolution_note or "",
+    }
 
 
 # ═════════════════════════════════════════════════════════════
@@ -225,14 +302,24 @@ def list_reports(
         q = q.where(Report.status == status)
     rows = db.execute(q.limit(limit).offset(offset)).scalars().all()
 
-    appeal_by_case = {
-        a.case_id: a
-        for a in db.execute(select(Appeal)).scalars().all()
-    }
+    # 举报与申诉是不同流程；只附同一类内容最近的申诉，不按裸 ID 跨表匹配。
+    related = {}
+    if rows:
+        for content_type, content_id, appeal in db.execute(
+            select(ModerationCase.content_type, ModerationCase.content_id, Appeal)
+            .join(Appeal, Appeal.case_id == ModerationCase.id)
+            .where(ModerationCase.content_id.in_({r.target_id for r in rows}))
+            .order_by(Appeal.created_at.desc(), Appeal.id.desc())
+        ):
+            related.setdefault((content_type, content_id), appeal)
+            if content_type in {
+                "platform_note", "external_resource", "project_case", "competition", "official_notice"
+            }:
+                related.setdefault(("resource", content_id), appeal)
 
     items = []
     for r in rows:
-        appeal = appeal_by_case.get(r.target_id)
+        appeal = related.get((r.target_type, r.target_id))
         items.append(
             {
                 "report_id": r.id,
@@ -241,6 +328,9 @@ def list_reports(
                 "target_id": r.target_id,
                 "reason": r.reason,
                 "status": r.status,
+                "resolution_note": r.resolution_note or "",
+                "reviewed_by": r.reviewed_by,
+                "reviewed_at": r.reviewed_at.isoformat() if r.reviewed_at else None,
                 "created_at": r.created_at.isoformat() if r.created_at else None,
                 "appeal": (
                     {
@@ -255,6 +345,160 @@ def list_reports(
             }
         )
     return {"total": len(items), "items": items, "limit": limit, "offset": offset}
+
+
+class ReportReviewRequest(BaseModel):
+    status: str = Field(min_length=1, max_length=32)
+    resolution_note: str = Field(default="", max_length=4000)
+
+
+@router.patch("/reports/{report_id}")
+def review_report(
+    report_id: str,
+    payload: ReportReviewRequest,
+    ctx: RequiredUser,
+    db: DbSession,
+) -> dict[str, Any]:
+    _require_admin(ctx)
+    report = db.execute(
+        select(Report).where(Report.id == report_id).with_for_update()
+    ).scalar_one_or_none()
+    if report is None:
+        raise HTTPException(status_code=404, detail="举报不存在")
+
+    allowed_next = {
+        "submitted": {"reviewing", "dismissed"},
+        "reviewing": {"resolved", "dismissed"},
+        "resolved": {"closed"},
+        "dismissed": {"closed"},
+    }
+    if payload.status not in allowed_next.get(report.status, set()):
+        raise HTTPException(
+            status_code=409,
+            detail=f"举报不能从「{report.status}」变更为「{payload.status}」。",
+        )
+    note = payload.resolution_note.strip()
+    if payload.status in {"resolved", "dismissed"} and not note:
+        raise HTTPException(status_code=422, detail="处理举报或判定不成立时必须填写理由。")
+
+    report.status = payload.status
+    report.reviewed_by = ctx.user_id
+    report.reviewed_at = datetime.now()
+    # 结案说明只进入审计，不能把提交者可见的核实结论替换成归档备注。
+    if payload.status != "closed":
+        report.resolution_note = note or report.resolution_note
+    record_audit(
+        db,
+        actor_type="user",
+        actor_id=ctx.user_id,
+        action=f"report.{payload.status}",
+        target_type=report.target_type,
+        target_id=report.target_id,
+        reason=note or f"举报状态变更为 {payload.status}",
+        result=f"举报状态已更新为 {payload.status}",
+        case_no=report.id,
+    )
+    return {
+        "report_id": report.id,
+        "status": report.status,
+        "reviewed_by": report.reviewed_by,
+        "reviewed_at": report.reviewed_at.isoformat() if report.reviewed_at else None,
+        "resolution_note": report.resolution_note or "",
+    }
+
+
+@router.get("/appeals")
+def list_appeals(
+    ctx: RequiredUser,
+    db: DbSession,
+    status: str | None = None,
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    _require_admin(ctx)
+    query = select(Appeal).order_by(Appeal.created_at.desc())
+    if status:
+        query = query.where(Appeal.status == status)
+    rows = db.execute(query.limit(limit).offset(offset)).scalars().all()
+    return {
+        "total": len(rows),
+        "items": [
+            {
+                "appeal_id": row.id,
+                "case_id": row.case_id,
+                "appellant_id": row.appellant_id,
+                "reason": row.reason,
+                "status": row.status,
+                "resolution_note": row.resolution_note or "",
+                "reviewed_at": row.reviewed_at.isoformat() if row.reviewed_at else None,
+                "created_at": row.created_at.isoformat() if row.created_at else None,
+            }
+            for row in rows
+        ],
+        "limit": limit,
+        "offset": offset,
+    }
+
+
+@router.patch("/appeals/{appeal_id}")
+def review_appeal(
+    appeal_id: str,
+    payload: ReportReviewRequest,
+    ctx: RequiredUser,
+    db: DbSession,
+) -> dict[str, Any]:
+    _require_admin(ctx)
+    if payload.status not in {"appeal_accepted", "appeal_rejected"}:
+        raise HTTPException(
+            status_code=422,
+            detail="申诉结论只能是 appeal_accepted / appeal_rejected",
+        )
+    appeal = db.execute(
+        select(Appeal).where(Appeal.id == appeal_id).with_for_update()
+    ).scalar_one_or_none()
+    if appeal is None:
+        raise HTTPException(status_code=404, detail="申诉不存在")
+    if appeal.status != "submitted":
+        raise HTTPException(status_code=409, detail="该申诉已经处理，不能重复处置")
+    note = payload.resolution_note.strip()
+    if not note:
+        raise HTTPException(status_code=422, detail="申诉结论必须填写处理理由。")
+
+    case = db.execute(
+        select(ModerationCase)
+        .where(ModerationCase.id == appeal.case_id)
+        .with_for_update()
+    ).scalar_one_or_none()
+    if case is None:
+        raise HTTPException(status_code=409, detail="申诉对应的审核案件不存在")
+    if case.status != "appealed":
+        raise HTTPException(status_code=409, detail="审核案件状态已改变，请刷新后再处理。")
+    appeal.status = payload.status
+    appeal.reviewed_by = ctx.user_id
+    appeal.reviewed_at = datetime.now()
+    appeal.resolution_note = note
+    case.status = (
+        "pending_human_review"
+        if payload.status == "appeal_accepted"
+        else "appeal_rejected"
+    )
+    record_audit(
+        db,
+        actor_type="user",
+        actor_id=ctx.user_id,
+        action=f"moderation.{payload.status}",
+        target_type=case.content_type,
+        target_id=case.content_id,
+        reason=note,
+        result=f"申诉已处理：{payload.status}",
+        case_no=case.id,
+    )
+    return {
+        "appeal_id": appeal.id,
+        "case_id": appeal.case_id,
+        "status": appeal.status,
+        "resolution_note": appeal.resolution_note,
+    }
 
 
 # ═════════════════════════════════════════════════════════════
@@ -286,12 +530,76 @@ def list_rules(ctx: RequiredUser, db: DbSession) -> dict[str, Any]:
                 "version": current.version if current else 1,
                 "version_count": len(vs),
                 "change_reason": current.change_reason if current else "",
+                "versions": [
+                    {
+                        "version": v.version,
+                        "body": v.body,
+                        "change_reason": v.change_reason,
+                        "created_at": v.created_at.isoformat() if v.created_at else None,
+                    }
+                    for v in vs
+                ],
                 "updated_at": (current.created_at if current else r.created_at).isoformat()
                 if (current.created_at if current else r.created_at)
                 else None,
             }
         )
     return {"total": len(items), "items": items}
+
+
+class RuleUpdate(BaseModel):
+    body: str | None = Field(default=None, max_length=20000)
+    enabled: bool | None = None
+    reason: str = Field(min_length=1, max_length=2000)
+    rollback_version: int | None = Field(default=None, ge=1)
+
+
+@router.patch("/rules/{rule_id}")
+def update_rule(rule_id: str, payload: RuleUpdate, ctx: RequiredUser, db: DbSession) -> dict[str, Any]:
+    """保存审核规则版本、启停或从历史版本回滚。"""
+    _require_admin(ctx)
+    rule = db.get(ModerationRule, rule_id)
+    if rule is None:
+        raise HTTPException(status_code=404, detail="审核规则不存在")
+    reason = payload.reason.strip()
+    if not reason:
+        raise HTTPException(status_code=422, detail="请填写规则变更理由")
+
+    if payload.rollback_version is not None:
+        target = db.execute(
+            select(ModerationRuleVersion).where(
+                ModerationRuleVersion.rule_id == rule_id,
+                ModerationRuleVersion.version == payload.rollback_version,
+            )
+        ).scalar_one_or_none()
+        if target is None:
+            raise HTTPException(status_code=404, detail="目标规则版本不存在")
+        body = target.body
+        version = create_rule_version(
+            db, rule_id=rule_id, body=body, change_reason=f"回滚至 v{payload.rollback_version}：{reason}",
+            created_by=ctx.user_id,
+        )
+        rule.body = body
+    elif payload.body is not None:
+        version = create_rule_version(
+            db, rule_id=rule_id, body=payload.body, change_reason=reason, created_by=ctx.user_id
+        )
+        rule.body = payload.body
+    else:
+        version = None
+
+    if payload.enabled is not None:
+        rule.enabled = payload.enabled
+    db.commit()
+    record_audit(
+        db, actor_type="user", actor_id=ctx.user_id, action="moderation.rule_update",
+        target_type="moderation_rule", target_id=rule_id, reason=reason,
+        result=f"enabled={bool(rule.enabled)}; version={version.version if version else 'unchanged'}",
+    )
+    return {
+        "rule_id": rule.id, "body": rule.body, "enabled": bool(rule.enabled),
+        "version": version.version if version else None,
+    }
 
 
 # ═════════════════════════════════════════════════════════════
@@ -382,8 +690,108 @@ def list_config(ctx: RequiredUser, db: DbSession) -> dict[str, Any]:
         "content": {
             "resources_total": db.execute(select(func.count()).select_from(Resource)).scalar_one(),
         },
+        "taxonomy": {
+            "categories": [
+                {
+                    "id": row.id, "name": row.name, "kind": row.kind,
+                    "status": row.status, "note": row.note or "",
+                    "usage_count": db.execute(
+                        select(func.count()).select_from(Resource).where(Resource.category_id == row.id)
+                    ).scalar_one(),
+                }
+                for row in db.execute(select(Category).order_by(Category.name)).scalars().all()
+            ],
+            "tags": [
+                {
+                    "id": row.id, "name": row.name, "kind": row.tag_group,
+                    "state": row.status, "canonical_tag_id": row.canonical_tag_id,
+                    "usage_count": db.execute(
+                        select(func.count()).select_from(ResourceTag).where(ResourceTag.tag_id == row.id)
+                    ).scalar_one(),
+                }
+                for row in db.execute(select(Tag).order_by(Tag.name)).scalars().all()
+            ],
+        },
         "generated_at": datetime.now().isoformat(),
     }
+
+
+class TaxonomyUpdate(BaseModel):
+    status: str | None = None
+    migration: str | None = None
+    target_id: str | None = None
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+@router.patch("/taxonomy/{kind}/{entity_id}")
+def update_taxonomy(
+    kind: str, entity_id: str, payload: TaxonomyUpdate, ctx: RequiredUser, db: DbSession
+) -> dict[str, Any]:
+    """维护真实资源分类与标签，并明确处理既有引用。"""
+    _require_admin(ctx)
+    reason = payload.reason.strip()
+    if not reason:
+        raise HTTPException(status_code=422, detail="请填写配置变更理由")
+    if payload.status not in {None, "active", "disabled"}:
+        raise HTTPException(status_code=422, detail="配置状态不合法")
+
+    if kind == "category":
+        row = db.get(Category, entity_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="资源分类不存在")
+        if payload.status == "disabled":
+            if payload.migration not in {"merge", "other", "keep"}:
+                raise HTTPException(status_code=422, detail="停用分类需要选择既有内容处理方式")
+            if payload.migration in {"merge", "other"}:
+                target_id = payload.target_id
+                if payload.migration == "other" and not target_id:
+                    target = db.execute(
+                        select(Category).where(Category.name == "其他", Category.status == "active")
+                    ).scalars().first()
+                    target_id = target.id if target else None
+                target = db.get(Category, target_id) if target_id else None
+                if target is None or target.id == row.id or target.status != "active":
+                    raise HTTPException(status_code=422, detail="请指定有效的启用中目标分类")
+                db.query(Resource).filter(Resource.category_id == row.id).update(
+                    {Resource.category_id: target.id}, synchronize_session=False
+                )
+            row.status = "disabled"
+        elif payload.status == "active":
+            row.status = "active"
+        result = {"id": row.id, "name": row.name, "status": row.status}
+    elif kind == "tag":
+        row = db.get(Tag, entity_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="标签不存在")
+        if payload.status == "active":
+            row.status = "active"
+        elif payload.status == "disabled":
+            if not payload.target_id:
+                raise HTTPException(status_code=422, detail="停用标签前请指定合并目标")
+            target = db.get(Tag, payload.target_id)
+            if target is None or target.id == row.id or target.tag_group != row.tag_group:
+                raise HTTPException(status_code=422, detail="合并目标标签不合法")
+            links = db.execute(
+                select(ResourceTag).where(ResourceTag.tag_id == row.id)
+            ).scalars().all()
+            for link in links:
+                existing = db.get(ResourceTag, (link.resource_id, target.id))
+                db.delete(link)
+                if existing is None:
+                    db.add(ResourceTag(resource_id=link.resource_id, tag_id=target.id))
+            row.canonical_tag_id = target.id
+            row.status = "disabled"
+        result = {"id": row.id, "name": row.name, "status": row.status}
+    else:
+        raise HTTPException(status_code=404, detail="不支持的配置类型")
+
+    db.commit()
+    record_audit(
+        db, actor_type="user", actor_id=ctx.user_id, action="admin.taxonomy_update",
+        target_type=kind, target_id=entity_id, reason=reason,
+        result=json.dumps(result, ensure_ascii=False),
+    )
+    return result
 
 
 # ═════════════════════════════════════════════════════════════

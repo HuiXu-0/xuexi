@@ -25,6 +25,8 @@ const props = defineProps({
   required: { type: Boolean, default: true },
   /** 关联案件编号 */
   caseNo: { type: String, default: '' },
+  fixedCase: { type: Boolean, default: false },
+  busy: { type: Boolean, default: false },
   /** 提交按钮文案 */
   confirmText: { type: String, default: '确认执行' },
   /** 危险操作时提交按钮用红色 */
@@ -38,8 +40,8 @@ const caseInput = ref(props.caseNo)
 
 /* 每次重新展开时清空上一次的输入，避免误提交旧理由 */
 watch(
-  () => props.open,
-  (v) => {
+  [() => props.open, () => props.action, () => props.caseNo],
+  ([v]) => {
     if (v) {
       reason.value = ''
       caseInput.value = props.caseNo
@@ -50,7 +52,7 @@ watch(
 const canSubmit = computed(() => (props.required ? reason.value.trim().length > 0 : true))
 
 function submit() {
-  if (!canSubmit.value) return
+  if (props.busy || !canSubmit.value) return
   emit('confirm', { reason: reason.value.trim(), caseNo: caseInput.value.trim() })
 }
 </script>
@@ -72,6 +74,7 @@ function submit() {
         <textarea
           id="adminReason"
           v-model="reason"
+          :disabled="busy"
           class="textarea-md"
           rows="3"
           placeholder="这条记录会进入操作审计，写清依据以便后续复核"
@@ -83,19 +86,19 @@ function submit() {
       <label for="adminCase">关联案件编号</label>
       <div class="auth-input-wrap">
         <AppIcon name="i-file" />
-        <input id="adminCase" v-model="caseInput" type="text" placeholder="例：W-105、RP-203" />
+        <input id="adminCase" v-model="caseInput" :readonly="fixedCase" type="text" placeholder="例：W-105、RP-203" />
       </div>
     </div>
 
     <div class="page-actions mt-12">
-      <button class="mini-btn" @click="emit('cancel')">取消</button>
+      <button class="mini-btn" :disabled="busy" @click="emit('cancel')">取消</button>
       <button
         class="mini-btn"
         :class="danger ? 'is-danger' : 'primary'"
-        :disabled="!canSubmit"
+        :disabled="busy || !canSubmit"
         @click="submit"
       >
-        {{ confirmText }}
+        {{ busy ? '保存中…' : confirmText }}
       </button>
     </div>
     <p v-if="required && !canSubmit" class="auth-case-note">

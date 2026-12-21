@@ -81,6 +81,9 @@ class TeacherNotice(Base):
     __tablename__ = "teacher_notices"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    group_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("forum_groups.id", ondelete="CASCADE"), nullable=True, index=True
+    )
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     publisher: Mapped[str | None] = mapped_column(String(128), nullable=True)
     publisher_unit: Mapped[str | None] = mapped_column(String(128), nullable=True)

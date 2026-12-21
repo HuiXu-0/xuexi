@@ -1,11 +1,11 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, onMounted } from 'vue'
 import AdminShell from '../../components/AdminShell.vue'
 import AppIcon from '../../components/AppIcon.vue'
 import AdminReasonForm from '../../components/AdminReasonForm.vue'
-import { adminStore, applyAdminAction } from '../../stores/admin.js'
-import { configSeeds, configStates, configMeta } from '../../data/admin.js'
+import { configSeeds, configMeta } from '../../data/admin.js'
 import { showToast } from '../../composables/useToast.js'
+import { apiFetch } from '../../services/api.js'
 
 /**
  * ⑨ 平台基础配置（设计书 §7.9）。
@@ -18,18 +18,37 @@ import { showToast } from '../../composables/useToast.js'
  * 所以「停用并迁移」必须先选迁移方式，才能提交。
  */
 
-const configs = computed(() =>
-  configSeeds.map((c) => {
-    const rt = adminStore.configStates[c.id] || {}
-    return {
-      ...c,
-      state: rt.state || c.state,
-      note: rt.note || c.note,
-      migration: rt.migration ?? c.migration,
-      meta: configMeta(rt.state || c.state),
-    }
-  })
-)
+const remoteConfig = ref(null)
+const loadError = ref('')
+async function loadConfig() {
+  try {
+    remoteConfig.value = await apiFetch('/api/admin/config')
+    loadError.value = ''
+  } catch (error) {
+    loadError.value = error.message || '平台配置读取失败'
+  }
+}
+onMounted(loadConfig)
+
+const configs = computed(() => {
+  const taxonomy = remoteConfig.value?.taxonomy
+  if (!taxonomy) {
+    return configSeeds.map((c) => ({ ...c, meta: configMeta(c.state), demo: true }))
+  }
+  return [
+    ...(taxonomy.categories || []).map((c) => ({
+      id: c.id, name: c.name, kind: '资源分类', entityKind: 'category',
+      state: c.status, note: `${c.note || '资源分类'} · 已关联 ${c.usage_count} 条内容`,
+      usageCount: c.usage_count, migration: '', meta: configMeta(c.status),
+    })),
+    ...(taxonomy.tags || []).map((t) => ({
+      id: t.id, name: t.name, kind: `技术标签 · ${t.kind}`, entityKind: 'tag',
+      state: t.state, note: `已关联 ${t.usage_count} 条内容`,
+      usageCount: t.usage_count, migration: t.canonical_tag_id ? `已合并至 ${t.canonical_tag_id}` : '',
+      meta: configMeta(t.state),
+    })),
+  ]
+})
 
 /** 可选的迁移方式 */
 const migrationOptions = [
@@ -39,7 +58,7 @@ const migrationOptions = [
 ]
 
 const stats = computed(() => [
-  { label: '配置项总数', value: configs.value.length, note: '含资源类别 / 标签 / 竞赛类型' },
+  { label: '配置项总数', value: configs.value.length, note: '数据库中的资源分类与技术标签' },
   { label: '启用中', value: configs.value.filter((c) => c.state === 'active').length, note: '对外可见' },
   {
     label: '待合并',
@@ -50,6 +69,7 @@ const stats = computed(() => [
 
 /* ---------- 操作 ---------- */
 const pending = ref({ id: '', action: '' })
+const migrationTarget = ref('')
 
 const actionDef = {
   disable: {
@@ -77,54 +97,65 @@ const actionDef = {
 
 function ask(cfg, action) {
   pending.value = { id: cfg.id, action }
+  migrationChoice.value = ''
+  migrationTarget.value = ''
 }
 
 function cancel() {
   pending.value = { id: '', action: '' }
+  migrationChoice.value = ''
+  migrationTarget.value = ''
 }
 
 /** 停用时先选迁移方式 */
 const migrationChoice = ref('')
 
-function confirm({ reason, caseNo }) {
+async function confirm({ reason }) {
   const cfg = configs.value.find((c) => c.id === pending.value.id)
   if (!cfg) return
   const action = pending.value.action
   const def = actionDef[action]
   if (!def) return
 
-  if (action === 'disable' && !migrationChoice.value) {
+  if (cfg.demo) {
+    showToast('当前为离线示例配置；连接后端后才能修改真实平台配置。')
+    return
+  }
+  if (action === 'disable' && cfg.entityKind === 'category' && !migrationChoice.value) {
     showToast('停用分类必须先选择既有内容的迁移方式。')
     return
   }
-
-  const chosen = migrationOptions.find((m) => m.key === migrationChoice.value)
-
-  const res = applyAdminAction({
-    type: def.type,
-    target: `${cfg.name}（${cfg.kind}）`,
+  if (action === 'disable' && cfg.entityKind === 'tag' && !migrationTarget.value) {
+    showToast('请选择合并后的目标标签。')
+    return
+  }
+  if (
+    action === 'disable' && cfg.entityKind === 'category' &&
+    migrationChoice.value === 'merge' && !migrationTarget.value
+  ) {
+    showToast('请选择目标分类。')
+    return
+  }
+  const body = {
+    status: action === 'disable' ? 'disabled' : 'active',
     reason,
-    caseNo: caseNo || cfg.id,
-    mutate: () => {
-      const cur = adminStore.configStates[cfg.id] || {}
-      adminStore.configStates[cfg.id] = {
-        ...cur,
-        state: action === 'disable' ? 'disabled' : action === 'enable' ? 'active' : cur.state || cfg.state,
-        migration:
-          action === 'disable'
-            ? `${chosen?.label || ''} —— ${chosen?.desc || ''}`.trim()
-            : cur.migration ?? cfg.migration,
-        note: action === 'merge' ? `已合并至「${cfg.name}」` : cur.note || cfg.note,
-      }
-      return action === 'disable'
-        ? `已停用，迁移方式：${chosen?.label}`
-        : '配置已更新'
-    },
-  })
-
-  cancel()
-  migrationChoice.value = ''
-  showToast(res.ok ? res.message : res.message)
+    ...(cfg.entityKind === 'category' && action === 'disable'
+      ? { migration: migrationChoice.value, target_id: migrationTarget.value || null }
+      : {}),
+    ...(cfg.entityKind === 'tag' && action === 'disable' ? { target_id: migrationTarget.value } : {}),
+  }
+  try {
+    await apiFetch(`/api/admin/taxonomy/${cfg.entityKind}/${encodeURIComponent(cfg.id)}`, {
+      method: 'PATCH', body,
+    })
+    await loadConfig()
+    cancel()
+    migrationChoice.value = ''
+    migrationTarget.value = ''
+    showToast('平台配置已更新，既有内容引用已按所选方式处理。')
+  } catch (error) {
+    showToast(`配置更新失败：${error.message || '请稍后重试'}`)
+  }
 }
 </script>
 
@@ -136,6 +167,10 @@ function confirm({ reason, caseNo }) {
         停用分类时应规定既有内容如何处理（迁移到替代分类、归入「其他」或保留历史分类），
         不应导致内容无故丢失。合并同义标签前必须先确认关联内容数量。
       </div>
+    </div>
+    <div v-if="loadError" class="page-callout">
+      <AppIcon name="i-info" />
+      <div>平台配置读取失败：{{ loadError }}。当前展示的是内置示例配置，无法写入数据库。</div>
     </div>
 
     <div class="page-stats">
@@ -163,16 +198,15 @@ function confirm({ reason, caseNo }) {
             class="mini-btn"
             @click="ask(c, 'disable')"
           >
-            停用并迁移
+            {{ c.entityKind === 'tag' ? '停用并合并' : '停用并迁移' }}
           </button>
           <button v-else class="mini-btn" @click="ask(c, 'enable')">重新启用</button>
-          <button class="mini-btn" @click="ask(c, 'merge')">合并同义标签</button>
         </div>
 
         <!-- 停用必须先选迁移方式 -->
         <div v-if="pending.id === c.id && pending.action === 'disable'" class="migration-picker">
           <strong class="auth-picker-label">既有内容的处理方式（必选）</strong>
-          <div class="punish-grid">
+          <div v-if="c.entityKind === 'category'" class="punish-grid">
             <button
               v-for="m in migrationOptions"
               :key="m.key"
@@ -184,6 +218,28 @@ function confirm({ reason, caseNo }) {
               <small>{{ m.desc }}</small>
             </button>
           </div>
+          <label v-if="c.entityKind === 'category' && migrationChoice === 'merge'" class="form-row mt-12">
+            <span>目标分类</span>
+            <select v-model="migrationTarget">
+              <option value="">选择启用中的分类</option>
+              <option
+                v-for="target in configs.filter((x) => x.entityKind === 'category' && x.id !== c.id && x.state === 'active')"
+                :key="target.id"
+                :value="target.id"
+              >{{ target.name }}</option>
+            </select>
+          </label>
+          <label v-if="c.entityKind === 'tag'" class="form-row mt-12">
+            <span>合并到</span>
+            <select v-model="migrationTarget">
+              <option value="">选择启用中的同类标签</option>
+              <option
+                v-for="target in configs.filter((x) => x.entityKind === 'tag' && x.kind === c.kind && x.id !== c.id && x.state === 'active')"
+                :key="target.id"
+                :value="target.id"
+              >{{ target.name }}</option>
+            </select>
+          </label>
         </div>
 
         <AdminReasonForm

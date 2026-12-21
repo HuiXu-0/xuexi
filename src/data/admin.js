@@ -218,26 +218,17 @@ export const accountStates = {
 /** 举报处置流程状态 */
 export const reportFlow = {
   submitted: { label: '已提交', tone: 'gray', desc: '举报已送达，等待管理员确认受理。' },
-  accepted: { label: '已受理', tone: 'amber', desc: '已确认受理，正在核实材料。' },
-  hidden: { label: '临时隐藏', tone: 'blue', desc: '争议期间内容暂时下线，当事人已收到通知。' },
+  reviewing: { label: '核实中', tone: 'amber', desc: '管理员已受理，正在核实材料。' },
   resolved: { label: '已处理', tone: 'green', desc: '已给出处理结果与理由，当事人可申诉。' },
   dismissed: { label: '不成立', tone: 'gray', desc: '核实后举报不成立，已说明理由。' },
-  appealed: { label: '申诉中', tone: 'blue', desc: '当事人对处理结果提出申诉，等待复核。' },
   closed: { label: '已结案', tone: 'green', desc: '申诉复核完成，处理结果生效。' },
 }
 
-export const reportFlowOrder = [
-  'submitted',
-  'accepted',
-  'hidden',
-  'resolved',
-  'dismissed',
-  'appealed',
-  'closed',
-]
+export const reportFlowOrder = ['submitted', 'reviewing', 'resolved', 'dismissed', 'closed']
 
 export function reportMeta(key) {
-  return reportFlow[key] || reportFlow.submitted
+  const aliases = { accepted: 'reviewing', hidden: 'reviewing', appealed: 'reviewing' }
+  return reportFlow[aliases[key] || key] || reportFlow.submitted
 }
 
 /** 举报案件种子 */
@@ -381,36 +372,29 @@ export function adminNoticeMeta(key) {
 
 /* ---------- ⑤ 反馈与创新建议（§7.5） ---------- */
 /**
- * 反馈 9 状态。
- * 设计书 §12.3 要求「提交者能看到处理进度」，
- * 所以状态不能只有「待处理 / 已处理」两档。
+ * 反馈状态与后端 agent_feedback.status 保持一致。
+ * 更细的开发排期状态需要独立的业务字段和管理流程，不能只存在于浏览器内存。
  */
 export const feedbackStates = {
-  submitted: { label: '已提交', tone: 'gray', desc: '反馈已送达，等待分配负责人。' },
-  assigned: { label: '已分配', tone: 'blue', desc: '已确定负责人，进入处理流程。' },
-  reproducing: { label: '复现中', tone: 'blue', desc: '正在复现问题或评估需求可行性。' },
-  planned: { label: '已排期', tone: 'amber', desc: '已确认有效并进入版本计划。' },
-  inProgress: { label: '开发中', tone: 'amber', desc: '正在实现，尚未发布。' },
-  testing: { label: '测试中', tone: 'amber', desc: '实现完成，进入验证阶段。' },
-  resolved: { label: '已解决', tone: 'green', desc: '问题已修复或需求已实现。' },
+  new: { label: '待分诊', tone: 'gray', desc: '反馈已送达，等待管理员分诊。' },
+  triaged: { label: '处理中', tone: 'amber', desc: '管理员已受理，正在处理。' },
+  resolved: { label: '已处理', tone: 'green', desc: '反馈已处理并附有结论。' },
   rejected: { label: '不采纳', tone: 'gray', desc: '经评估暂不处理，已说明原因。' },
-  closed: { label: '已关闭', tone: 'gray', desc: '流程结束，提交者可重新开启。' },
 }
 
-export const feedbackStateOrder = [
-  'submitted',
-  'assigned',
-  'reproducing',
-  'planned',
-  'inProgress',
-  'testing',
-  'resolved',
-  'rejected',
-  'closed',
-]
+export const feedbackStateOrder = ['new', 'triaged', 'resolved', 'rejected']
 
 export function feedbackMeta(key) {
-  return feedbackStates[key] || feedbackStates.submitted
+  const aliases = {
+    submitted: 'new',
+    assigned: 'triaged',
+    reproducing: 'triaged',
+    planned: 'triaged',
+    inProgress: 'triaged',
+    testing: 'triaged',
+    closed: 'rejected',
+  }
+  return feedbackStates[aliases[key] || key] || feedbackStates.new
 }
 
 export const feedbackSeeds = [

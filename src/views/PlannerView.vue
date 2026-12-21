@@ -19,6 +19,7 @@ const skills = ref([])
 const selectedSkillIds = ref([])
 const savedPlans = ref([])
 const activePlan = ref(null)
+const skillNames = computed(() => new Map(skills.value.map((s) => [s.skill_id, s.name])))
 
 const loading = ref(false)
 const confirming = ref(false)
@@ -194,7 +195,7 @@ async function confirmDraft() {
 }
 
 async function changeTaskStatus(task, nextStatus) {
-  if (!task?.task_id) return
+  if (!task?.task_id || updatingTaskId.value) return
   updatingTaskId.value = task.task_id
   try {
     const res = await apiFetch(`/api/learning/tasks/${encodeURIComponent(task.task_id)}/status`, {
@@ -469,6 +470,9 @@ function reset() {
                   <span v-if="t.estimated_minutes" class="admin-item-chip">
                     预计 {{ t.estimated_minutes }} 分钟
                   </span>
+                  <span v-for="sid in t.skill_ids" :key="sid" class="admin-item-chip">
+                    {{ skillNames.get(sid) || sid }}
+                  </span>
                 </div>
                 <p v-if="t.completion_criteria?.length">
                   完成标准：{{ t.completion_criteria.join('；') }}
@@ -478,7 +482,7 @@ function reset() {
                     v-if="t.status === 'pending' || t.status === 'blocked'"
                     class="mini-btn"
                     type="button"
-                    :disabled="updatingTaskId === t.task_id"
+                    :disabled="!!updatingTaskId"
                     @click="changeTaskStatus(t, 'in_progress')"
                   >
                     开始任务
@@ -487,7 +491,7 @@ function reset() {
                     v-if="t.status === 'in_progress'"
                     class="mini-btn"
                     type="button"
-                    :disabled="updatingTaskId === t.task_id"
+                    :disabled="!!updatingTaskId"
                     @click="changeTaskStatus(t, 'completed')"
                   >
                     标记已完成
@@ -496,7 +500,7 @@ function reset() {
                     v-if="t.status === 'pending'"
                     class="mini-btn"
                     type="button"
-                    :disabled="updatingTaskId === t.task_id"
+                    :disabled="!!updatingTaskId"
                     @click="changeTaskStatus(t, 'skipped')"
                   >
                     暂跳过

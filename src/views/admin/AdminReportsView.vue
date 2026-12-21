@@ -4,75 +4,44 @@ import AdminShell from '../../components/AdminShell.vue'
 import { useApiList } from '../../composables/useApiList.js'
 import AppIcon from '../../components/AppIcon.vue'
 import AdminReasonForm from '../../components/AdminReasonForm.vue'
-import { adminStore, applyAdminAction } from '../../stores/admin.js'
-import { reportSeeds, reportFlow, reportFlowOrder, reportMeta } from '../../data/admin.js'
-import { showToast } from '../../composables/useToast.js'
+import { useAdminDecision } from '../../composables/useAdminDecision.js'
+import { reportFlow, reportFlowOrder, reportMeta } from '../../data/admin.js'
+
 
 /**
  * ③ 内容与举报管理（设计书 §7.3）。
  *
- * §7.3 原文的处理流程：
- *   提交举报 → 确认受理 → 必要时临时隐藏 → 通知当事人 →
- *   核实材料 → 处理并说明理由 → 允许申诉。
- *
- * 所以举报不是一次性「处理/不处理」两个按钮，而是一条有先后顺序的状态链：
- *   已提交 → 已受理 → 临时隐藏 → 已处理 / 不成立 → 申诉中 → 已结案
- * 每一步都要写明理由，并记录到审计。
+ * 状态严格对齐 reports 表：submitted → reviewing → resolved/dismissed → closed。
+ * 每次状态变更由专用 API 持久化并写入审计。
  */
 
 const filter = ref('all')
+const { pending, busy, ask, cancel, save } = useAdminDecision()
 
 function mapRemoteReport(r) {
-  const state = REPORT_STATE_MAP[r.status] || 'submitted'
+  const state = r.status
   return {
     id: r.report_id,
-    contentType: r.target_type,
+    contentType: r.target_type === 'forum_post' ? '论坛帖子' : '学习资源',
     title: r.target_id,
     desc: r.reason || '',
     reporter: r.reporter_id || '匿名',
     submittedAt: (r.created_at || '').replace('T', ' ').slice(0, 16),
-    severity: r.appeal ? 'high' : 'medium',
     state,
-    reason: r.appeal ? r.appeal.reason : '',
-    at: r.appeal && r.appeal.created_at ? r.appeal.created_at.replace('T', ' ').slice(0, 16) : '',
-    notifyAt: '',
+    reason: r.resolution_note || '',
+    at: r.reviewed_at ? r.reviewed_at.replace('T', ' ').slice(0, 16) : '',
   }
 }
 
-const REPORT_STATE_MAP = { submitted: 'submitted', reviewing: 'accepted', accepted: 'accepted', resolved: 'resolved', dismissed: 'dismissed', closed: 'closed' }
-
-/**
- * 从后端读管理端列表。
- *
- * 后端不可达（静态站点访问不到本机 8000 端口）时保留前端自带的示例数据，
- * 并在界面上标注 —— 不能让管理员以为看到的是真实数据。
- */
-const {
-  items: remoteItems,
-  error: listError,
-  load: loadList,
-} = useApiList('/api/admin/reports')
-
-onMounted(loadList)
-
-const reports = computed(() => {
-  const local = reportSeeds.map((r) => { 
-    const rt = adminStore.reportStates[r.id] || {}
-    const state = rt.state || r.state
-    return {
-      ...r,
-      state,
-      reason: rt.reason || '',
-      at: rt.at || '',
-      notifyAt: rt.notifyAt || '',
-    }
-  })
-  if (listError.value) return local
-  const remote = remoteItems.value.map(mapRemoteReport)
-  const remoteIds = new Set(remote.map((x) => x.id))
-  const sessionOnly = local.filter((x) => adminStore.reportStates[x.id])
-  return [...remote, ...sessionOnly.filter((x) => !remoteIds.has(x.id))]
+const list = useApiList('/api/admin/reports')
+const appeals = useApiList('/api/admin/appeals')
+const { error: listError, load: loadList, loading } = list
+const { items: appealItems, error: appealListError, load: loadAppeals } = appeals
+onMounted(() => {
+  loadList()
+  loadAppeals()
 })
+const reports = computed(() => list.items.value.map(mapRemoteReport))
 
 const filtered = computed(() =>
   filter.value === 'all' ? reports.value : reports.value.filter((r) => r.state === filter.value)
@@ -88,83 +57,29 @@ const openCount = computed(
  * 「处理并说明理由」「不成立」都需要理由，所以它们走高影响动作。
  */
 const nextStates = {
-  submitted: ['accepted'],
-  accepted: ['hidden', 'resolved', 'dismissed'],
-  hidden: ['resolved', 'dismissed'],
-  resolved: ['appealed', 'closed'],
+  submitted: ['reviewing', 'dismissed'],
+  reviewing: ['resolved', 'dismissed'],
+  resolved: ['closed'],
   dismissed: ['closed'],
-  appealed: ['closed', 'resolved'],
   closed: [],
 }
 
 const actionDef = {
-  accepted: { type: 'hide', label: '确认受理', reason: '可说明受理依据。', danger: false },
-  hidden: { type: 'hide', label: '临时隐藏', reason: '请说明隐藏原因，并确认会通知当事人。', danger: false },
-  resolved: { type: 'remove', label: '处理并说明理由', reason: '请说明处理依据与理由，当事人可据此申诉。', danger: true },
-  dismissed: { type: 'restore', label: '举报不成立', reason: '请说明核实过程与不成立的依据。', danger: false },
-  appealed: { type: 'restore', label: '受理当事人申诉', reason: '请说明申诉受理后的处置安排。', danger: false },
-  closed: { type: 'restore', label: '结案', reason: '可说明结案依据。', danger: false },
+  reviewing: { label: '开始核实', hint: '说明受理依据或核实计划。', danger: false },
+  resolved: { label: '处理举报', hint: '请说明核实依据与处理结论。', danger: true },
+  dismissed: { label: '判定不成立', hint: '请说明核实过程与不成立的依据。', danger: false },
+  closed: { label: '结案', hint: '结案说明只用于审计，不会覆盖已发送的处理结论。', danger: false },
+  appeal_accepted: { label: '支持申诉', hint: '说明复核依据与后续安排。', danger: false },
+  appeal_rejected: { label: '驳回申诉', hint: '说明复核材料与驳回依据。', danger: true },
 }
 
-const pending = ref({ id: '', action: '' })
-
-function ask(rep, action) {
-  pending.value = { id: rep.id, action }
-}
-
-function cancel() {
-  pending.value = { id: '', action: '' }
-}
-
-async function confirm({ reason, caseNo }) {
-  const rep = reports.value.find((r) => r.id === pending.value.id)
-  if (!rep) return
-  const action = pending.value.action
-  const def = actionDef[action]
-  if (!def) return
-
-  const res = await applyAdminAction({
-    type: def.type,
-    target: `${rep.contentType}：${rep.title}`,
-    reason,
-    caseNo: caseNo || rep.id,
-    mutate: () => {
-      const cur = adminStore.reportStates[rep.id] || {}
-      adminStore.reportStates[rep.id] = {
-        ...cur,
-        state: action,
-        reason,
-        at: new Date().toISOString().slice(0, 16).replace('T', ' '),
-        /* 临时隐藏与处理都需要通知当事人 */
-        notifyAt: ['hidden', 'resolved', 'dismissed'].includes(action)
-          ? new Date().toISOString().slice(0, 16).replace('T', ' ')
-          : cur.notifyAt || '',
-      }
-      return `举报状态变更为「${reportMeta(action).label}」`
-    },
-  })
-
-  cancel()
-  showToast(res.ok ? res.message : res.message)
-}
-
-/** 通知当事人（普通操作） */
-async function notify(rep) {
-  const res = await applyAdminAction({
-    type: 'hide',
-    target: `${rep.contentType}：${rep.title}`,
-    reason: '向举报人与被举报人发送处理进展通知',
-    caseNo: rep.id,
-    mutate: () => {
-      const cur = adminStore.reportStates[rep.id] || {}
-      adminStore.reportStates[rep.id] = {
-        ...cur,
-        notifyAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
-      }
-      return '已通知举报人与被举报人'
-    },
-  })
-  showToast(res.message)
+function confirm({ reason }) {
+  if (!pending.value) return
+  const { id, action } = pending.value
+  if (action.startsWith('appeal_')) {
+    return save(`/api/admin/appeals/${encodeURIComponent(id)}`, reason, appeals)
+  }
+  return save(`/api/admin/reports/${encodeURIComponent(id)}`, reason, list)
 }
 </script>
 
@@ -173,22 +88,25 @@ async function notify(rep) {
     <div class="page-callout">
       <AppIcon name="i-info" />
       <div>
-        管理范围包括笔记、优秀案例、论坛帖子与回复、资源导航条目、竞赛信息、头像与简介等用户提交内容。
-        处理流程：提交举报 → 确认受理 → 必要时临时隐藏 → 通知当事人 → 核实材料 → 处理并说明理由 → 允许申诉。
-        当事人能看到与自己有关的处理决定和理由。
+        当前举报可进入核实、处理或不成立状态；每次处置会保存状态、理由并写入审计。
+        当事人可在个人中心查看自己提交的举报和处理结论。内容隐藏和通知投递尚未接入此举报流程。
       </div>
     </div>
 
+    <div v-if="listError" class="page-callout" role="alert">
+      举报读取失败：{{ listError }}
+      <button class="mini-btn" @click="loadList">重新加载</button>
+    </div>
     <div class="page-stats">
       <div class="page-stat">
-        <span>举报案件总数</span>
+        <span>本页举报案件</span>
         <strong>{{ reports.length }}</strong>
         <small>含各类用户提交内容</small>
       </div>
       <div class="page-stat">
         <span>待处理</span>
         <strong>{{ openCount }}</strong>
-        <small>未结案的案件</small>
+        <small>待受理或核实中</small>
       </div>
       <div class="page-stat">
         <span>涉及内容类型</span>
@@ -230,7 +148,6 @@ async function notify(rep) {
         <span class="admin-item-chip">举报人：{{ r.reporter }}</span>
         <span class="admin-item-chip">提交时间：{{ r.submittedAt }}</span>
         <span v-if="r.at" class="admin-item-chip amber">最近处置：{{ r.at }}</span>
-        <span v-if="r.notifyAt" class="admin-item-chip green">已通知：{{ r.notifyAt }}</span>
       </div>
 
       <p v-if="r.reason" class="review-snippet">处理说明：{{ r.reason }}</p>
@@ -240,26 +157,71 @@ async function notify(rep) {
           v-for="nx in nextStates[r.state] || []"
           :key="nx"
           class="mini-btn"
+          :disabled="busy"
           :class="{ 'is-danger': actionDef[nx]?.danger }"
-          @click="ask(r, nx)"
+          @click="ask(r.id, nx)"
         >
           {{ actionDef[nx]?.label || reportFlow[nx].label }}
         </button>
-        <button v-if="!r.notifyAt" class="mini-btn" @click="notify(r)">通知当事人</button>
       </div>
 
-      <AdminReasonForm
-        :open="pending.id === r.id"
-        :action="actionDef[pending.action]?.label || ''"
-        :hint="actionDef[pending.action]?.hint || ''"
+      <AdminReasonForm fixed-case :busy="busy"
+        :open="pending?.id === r.id"
+        :action="actionDef[pending?.action]?.label || ''"
+        :hint="actionDef[pending?.action]?.hint || ''"
         :case-no="r.id"
-        :danger="actionDef[pending.action]?.danger"
-        :confirm-text="actionDef[pending.action]?.danger ? '确认处置（高影响）' : '确认'"
+        :danger="actionDef[pending?.action]?.danger"
+        :confirm-text="actionDef[pending?.action]?.danger ? '确认处置（高影响）' : '确认'"
         @cancel="cancel"
         @confirm="confirm"
       />
     </div>
 
-    <div v-if="!filtered.length" class="page-empty">当前筛选条件下没有举报案件。</div>
+    <div v-if="!listError && !loading && !filtered.length" class="page-empty">当前筛选条件下没有举报案件。</div>
+
+    <div class="page-section mt-24">
+      <div class="page-section-head">
+        <div>
+          <h2>审核申诉</h2>
+          <p>支持申诉后，内容会重新进入人工审核队列，不会自动发布。</p>
+        </div>
+      </div>
+      <p v-if="appealListError" class="auth-case-note">
+        申诉列表读取失败：{{ appealListError }}
+        <button class="mini-btn" @click="loadAppeals">重新加载</button>
+      </p>
+      <div v-else-if="!appealItems.length" class="page-empty">当前没有审核申诉。</div>
+      <div v-else v-for="a in appealItems" :key="a.appeal_id" class="review-card">
+        <div class="review-head">
+          <span class="page-list-icon"><AppIcon name="i-shield" /></span>
+          <div class="page-list-content">
+            <strong>案件 {{ a.case_id }}</strong>
+            <p>{{ a.reason }}</p>
+          </div>
+          <span class="page-badge" :class="a.status === 'submitted' ? 'amber' : 'green'">
+            {{ a.status === 'submitted' ? '待复核' : a.status === 'appeal_accepted' ? '支持申诉' : '驳回申诉' }}
+          </span>
+        </div>
+        <p v-if="a.resolution_note" class="review-snippet">复核结论：{{ a.resolution_note }}</p>
+        <div v-if="a.status === 'submitted'" class="review-actions">
+          <button class="mini-btn" :disabled="busy" @click="ask(a.appeal_id, 'appeal_accepted')">
+            支持申诉
+          </button>
+          <button class="mini-btn is-danger" :disabled="busy" @click="ask(a.appeal_id, 'appeal_rejected')">
+            驳回申诉
+          </button>
+        </div>
+        <AdminReasonForm fixed-case :busy="busy"
+          :open="pending?.id === a.appeal_id"
+          :action="actionDef[pending?.action]?.label || ''"
+          :hint="actionDef[pending?.action]?.hint || ''"
+          :case-no="a.case_id"
+          :danger="actionDef[pending?.action]?.danger"
+          :confirm-text="actionDef[pending?.action]?.danger ? '确认（高影响）' : '确认'"
+          @cancel="cancel"
+          @confirm="confirm"
+        />
+      </div>
+    </div>
   </AdminShell>
 </template>

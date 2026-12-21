@@ -374,6 +374,27 @@ export const channelTypes = {
 
 export const channelTypeOrder = ['notice', 'discussion', 'question', 'resource', 'task', 'feedback']
 
+/** 提交者与处理人使用相同的归口和问题描述。 */
+export function feedbackLabel(item) {
+  const kind = {
+    platform_content: '平台内容',
+    feature_suggestion: '功能建议',
+    agent_result: 'Agent 判定',
+  }[item.kind] || '用户反馈'
+  if (item.reason_code === 'bug_report') return 'Bug 反馈'
+  const reason = {
+    content_inaccurate: '内容有误',
+    content_outdated: '内容过时',
+    content_violates_rules: '疑似违规',
+    feature_missing: '功能缺失',
+    experience_issue: '使用体验',
+    wrong_result: '结果有误',
+    missed_result: '结果遗漏',
+    bad_explanation: '理由不当',
+  }[item.reason_code]
+  return reason ? `${kind} · ${reason}` : kind
+}
+
 /* ---------- §6.2 小组加入方式 ---------- */
 export const joinModes = {
   open: { label: '自由加入', desc: '符合范围的用户可直接加入。' },

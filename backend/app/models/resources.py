@@ -347,3 +347,18 @@ class ResourceTag(Base):
 
     resource: Mapped["Resource"] = relationship(back_populates="tags")
     tag: Mapped["Tag"] = relationship(lazy="selectin")
+
+
+class ResourceFavorite(Base):
+    """跨会话收藏关系；同一用户对同一资源最多一条。"""
+
+    __tablename__ = "resource_favorites"
+    __table_args__ = (Index("ix_resource_favorites_resource", "resource_id"),)
+
+    user_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    resource_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("resources.id", ondelete="CASCADE"), primary_key=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.now)

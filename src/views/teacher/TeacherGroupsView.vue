@@ -12,9 +12,7 @@ import {
   teacherStore,
   groupState,
   updateGroup,
-  toggleChannel,
   handleJoinRequest,
-  addPinnedNotice,
   setGroupPostState,
 } from '../../stores/teacher.js'
 import { showToast } from '../../composables/useToast.js'
@@ -114,11 +112,32 @@ async function loadRequests() {
 const groupsError = computed(() => groupsApi.error.value)
 
 watch(() => active.value?.id, loadRequests)
+const pinnedList = ref([])
 
-onMounted(() => {
-  groupsApi.load()
+async function loadPinnedNotices() {
+  const groupId = active.value?.id
+  if (!groupId || groupsApi.error.value) {
+    pinnedList.value = []
+    return
+  }
+  try {
+    const result = await apiFetch(`/api/forum/groups/${encodeURIComponent(groupId)}/notices`)
+    pinnedList.value = result.items || []
+  } catch (error) {
+    pinnedList.value = []
+    showToast(`小组公告读取失败：${error.message || '请稍后重试'}`)
+  }
+}
+
+onMounted(async () => {
+  await groupsApi.load()
+  if (!groupsApi.error.value && groupsApi.items.value.length) {
+    activeId.value = groupsApi.items.value[0].id
+  }
   loadRequests()
+  loadPinnedNotices()
 })
+watch(() => active.value?.id, loadPinnedNotices)
 
 /* ---------- 频道结构（§5.2.3） ---------- */
 const channels = computed(() =>
@@ -136,31 +155,51 @@ const channels = computed(() =>
 
 /* ---------- 小组规则维护（B 档） ---------- */
 const ruleDraft = ref('')
-function saveRules() {
+watch(() => active.value?.id, () => {
+  ruleDraft.value = (active.value?.rules || []).join('\n')
+}, { immediate: true })
+async function saveRules() {
   const text = ruleDraft.value.trim()
   if (!text) {
     showToast('规则内容不能为空。')
     return
   }
   const rules = text.split('\n').map((s) => s.trim()).filter(Boolean)
-  updateGroup(active.value.id, { rules })
-  ruleDraft.value = ''
-  showToast(`已保存 ${rules.length} 条小组规则（演示态，仅存内存）。`)
+  try {
+    await apiFetch(`/api/forum/groups/${encodeURIComponent(active.value.id)}`, {
+      method: 'PATCH',
+      body: { rules },
+    })
+    await groupsApi.load()
+    ruleDraft.value = ''
+    showToast(`已保存 ${rules.length} 条小组规则。`)
+  } catch (error) {
+    showToast(`规则保存失败：${error.message || '请稍后重试'}`)
+  }
 }
 
 /* ---------- 置顶通知（A 档） ---------- */
 const noticeTitle = ref('')
-function publishPinned() {
+const noticeBody = ref('')
+async function publishPinned() {
   const t = noticeTitle.value.trim()
   if (!t) {
     showToast('请先填写通知标题。')
     return
   }
-  addPinnedNotice(active.value.id, { title: t, pinnedAt: new Date().toISOString().slice(0, 10) })
-  noticeTitle.value = ''
-  showToast('已发布置顶通知（演示态）。')
+  try {
+    await apiFetch(`/api/forum/groups/${encodeURIComponent(active.value.id)}/notices`, {
+      method: 'POST',
+      body: { title: t, body: noticeBody.value.trim() },
+    })
+    noticeTitle.value = ''
+    noticeBody.value = ''
+    await loadPinnedNotices()
+    showToast('小组置顶通知已发布。')
+  } catch (error) {
+    showToast(`通知发布失败：${error.message || '请稍后重试'}`)
+  }
 }
-const pinnedList = computed(() => teacherStore.pinnedNotices[active.value?.id] || [])
 
 /* ---------- 小组内讨论处置（B 档：§5.2.6 三档删除） ---------- */
 /**
@@ -178,16 +217,34 @@ const posts = computed(() =>
 )
 
 /* ---------- 操作 ---------- */
-function onToggleChannel(key) {
-  toggleChannel(active.value.id, key)
-  const cur = active.value.channels.find((c) => c.key === key)
-  showToast(`频道「${channelTypes[key].label}」已${cur?.enabled ? '启用' : '停用'}。`)
+async function onToggleChannel(key) {
+  const next = active.value.channels.map((channel) =>
+    channel.key === key ? { ...channel, enabled: !channel.enabled } : channel
+  )
+  try {
+    await apiFetch(`/api/forum/groups/${encodeURIComponent(active.value.id)}`, {
+      method: 'PATCH',
+      body: { channels: next },
+    })
+    await groupsApi.load()
+    const cur = next.find((channel) => channel.key === key)
+    showToast(`频道「${channelTypes[key].label}」已${cur?.enabled ? '启用' : '停用'}。`)
+  } catch (error) {
+    showToast(`频道设置失败：${error.message || '请稍后重试'}`)
+  }
 }
 
-function onArchive(group) {
+async function onArchive(group) {
   const next = group.status === 'active' ? 'archived' : 'active'
-  updateGroup(group.id, { status: next })
-  showToast(next === 'archived' ? '小组已归档，不再接受加入申请。' : '小组已恢复为进行中。')
+  try {
+    await apiFetch(`/api/forum/groups/${encodeURIComponent(group.id)}`, {
+      method: 'PATCH', body: { status: next },
+    })
+    await groupsApi.load()
+    showToast(next === 'archived' ? '小组已归档，不再接受加入申请。' : '小组已恢复为进行中。')
+  } catch (error) {
+    showToast(`小组状态更新失败：${error.message || '请稍后重试'}`)
+  }
 }
 
 function onEditGroup(group) {
@@ -445,6 +502,10 @@ function onAssignCoManager() {
             <input id="pinnedTitle" v-model="noticeTitle" type="text" placeholder="例：本周五提交阶段报告" />
           </div>
         </div>
+        <div class="form-row">
+          <label for="pinnedBody">通知内容</label>
+          <textarea id="pinnedBody" v-model="noticeBody" class="textarea-md" placeholder="补充活动安排或说明（可选）" />
+        </div>
         <button class="solid-btn" @click="publishPinned">发布置顶通知</button>
 
         <div v-if="pinnedList.length" class="mt-12">
@@ -452,7 +513,7 @@ function onAssignCoManager() {
             <span class="page-list-icon"><AppIcon name="i-bellring" /></span>
             <div class="page-list-content">
               <strong>{{ n.title }}</strong>
-              <small>置顶于 {{ n.pinnedAt }}</small>
+              <small>置顶于 {{ (n.published_at || '').slice(0, 10) || '刚刚' }}</small>
             </div>
             <span class="page-badge amber">置顶</span>
           </div>
@@ -466,18 +527,15 @@ function onAssignCoManager() {
         <div class="page-section-head">
           <div>
             <h2>小组规则</h2>
-            <p>每行一条，保存后即时生效（演示态）。</p>
+    <p>每行一条，保存后即时生效。</p>
           </div>
         </div>
         <ul class="rule-list">
           <li v-for="(r, i) in active.rules" :key="i">{{ r }}</li>
         </ul>
         <div class="auth-field field-narrow mt-12">
-          <label for="ruleInput">新增规则</label>
-          <div class="auth-input-wrap">
-            <AppIcon name="i-file" />
-            <input id="ruleInput" v-model="ruleDraft" type="text" placeholder="例：提问时贴出复现步骤" />
-          </div>
+          <label for="ruleInput">规则列表（每行一条）</label>
+          <textarea id="ruleInput" v-model="ruleDraft" class="textarea-md" placeholder="例：提问时贴出复现步骤" />
         </div>
         <button class="outline-btn" @click="saveRules">保存规则</button>
       </div>

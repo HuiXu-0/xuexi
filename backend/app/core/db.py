@@ -49,6 +49,13 @@ COLUMN_ADDITIONS: list[tuple[str, str, str]] = [
         "updated_at",
         "DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP",
     ),
+    ("reports", "reviewed_by", "VARCHAR(64) NULL"),
+    ("reports", "reviewed_at", "DATETIME NULL"),
+    ("reports", "resolution_note", "TEXT NULL"),
+    ("appeals", "reviewed_by", "VARCHAR(64) NULL"),
+    ("appeals", "reviewed_at", "DATETIME NULL"),
+    ("appeals", "resolution_note", "TEXT NULL"),
+    ("teacher_notices", "group_id", "VARCHAR(64) NULL"),
 ]
 
 
@@ -59,6 +66,22 @@ def ensure_columns(db: Session) -> list[str]:
     所以先查 information_schema 再决定要不要 ALTER。
     """
     added: list[str] = []
+    # 新增独立收藏关系表采用幂等建表；旧开发库也能随应用启动升级。
+    db.execute(
+        text(
+            "CREATE TABLE IF NOT EXISTS resource_favorites ("
+            "user_id VARCHAR(64) NOT NULL, "
+            "resource_id VARCHAR(64) NOT NULL, "
+            "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+            "PRIMARY KEY (user_id, resource_id), "
+            "KEY ix_resource_favorites_resource (resource_id), "
+            "CONSTRAINT fk_resource_favorites_user FOREIGN KEY (user_id) "
+            "REFERENCES users(id) ON DELETE CASCADE, "
+            "CONSTRAINT fk_resource_favorites_resource FOREIGN KEY (resource_id) "
+            "REFERENCES resources(id) ON DELETE CASCADE"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+        )
+    )
     for table, column, ddl in COLUMN_ADDITIONS:
         found = db.execute(
             text(
@@ -71,6 +94,16 @@ def ensure_columns(db: Session) -> list[str]:
             db.execute(text(f"ALTER TABLE `{table}` ADD COLUMN `{column}` {ddl}"))
             added.append(f"{table}.{column}")
     if added:
+        db.commit()
+    has_notice_group_index = db.execute(
+        text(
+            "SELECT COUNT(*) FROM information_schema.statistics "
+            "WHERE table_schema = DATABASE() AND table_name = 'teacher_notices' "
+            "AND index_name = 'ix_teacher_notices_group'"
+        )
+    ).scalar_one()
+    if not has_notice_group_index:
+        db.execute(text("CREATE INDEX ix_teacher_notices_group ON teacher_notices(group_id)"))
         db.commit()
     return added
 

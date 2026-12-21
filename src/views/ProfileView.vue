@@ -3,11 +3,14 @@ import { ref, computed, watch, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import { profileContentLinks } from '../data/pages.js'
-import { roleMeta } from '../data/dict.js'
+import { feedbackLabel, roleMeta } from '../data/dict.js'
+import { createSchemas } from '../data/createSchemas.js'
+import { openCreateForm } from '../composables/useModal.js'
 import { authStore, signOut } from '../stores/auth.js'
 import { showToast } from '../composables/useToast.js'
 import { useApiList } from '../composables/useApiList.js'
 import { feedbackBus } from '../stores/feedbackBus.js'
+import { apiFetch } from '../services/api.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -21,6 +24,10 @@ const router = useRouter()
 const displayName = ref(authStore.displayName || `${roleMeta(authStore.role).label}演示账号`)
 const direction = ref('')
 const bio = ref('')
+const preferences = ref({})
+const profileLoading = ref(false)
+const profileSaving = ref(false)
+const profileError = ref('')
 
 /**
  * 我提交过的反馈与处理进度。
@@ -34,29 +41,89 @@ const {
   load: loadFeedbacks,
 } = useApiList('/api/feedback/mine', { fallback: [] })
 
-onMounted(() => {
-  loadFeedbacks()
-})
+const {
+  items: myReports,
+  error: reportError,
+  load: loadReports,
+} = useApiList('/api/reports/mine', { fallback: [] })
 
-/* 别的入口提交了反馈 → 重新拉列表 */
-watch(
-  () => feedbackBus.dataVersion,
-  () => loadFeedbacks()
-)
+const {
+  items: myAppeals,
+  error: appealError,
+  load: loadAppeals,
+} = useApiList('/api/moderation/appeals/mine', { fallback: [] })
+
+const {
+  items: myModerationCases,
+  error: moderationCaseError,
+  load: loadModerationCases,
+} = useApiList('/api/moderation/cases/mine', { fallback: [] })
+
+function refreshProgress() {
+  loadFeedbacks()
+  loadReports()
+  loadAppeals()
+  loadModerationCases()
+}
+
+async function loadProfile() {
+  if (!authStore.loggedIn) return
+  profileLoading.value = true
+  profileError.value = ''
+  try {
+    const profile = await apiFetch('/api/learning/profile')
+    displayName.value = profile.display_name || authStore.displayName
+    direction.value = profile.basics?.direction || ''
+    bio.value = profile.basics?.bio || ''
+    preferences.value = profile.preferences || {}
+  } catch (error) {
+    profileError.value = error.message || '个人资料读取失败'
+  } finally {
+    profileLoading.value = false
+  }
+}
+
+onMounted(() => {
+  refreshProgress()
+  loadProfile()
+})
+watch(() => feedbackBus.dataVersion, refreshProgress)
+
+function appealCase(id, event) {
+  const schema = createSchemas.moderationAppeal
+  const fields = schema.fields.map((field) =>
+    field.name === 'caseId' ? { ...field, value: id, readonly: true } : field
+  )
+  openCreateForm('moderationAppeal', { moderationAppeal: { ...schema, fields } }, event)
+}
 
 /** 反馈状态的中文标签 */
 const feedbackStatusLabels = {
   new: '待分诊',
-  triaged: '已分诊',
+  triaged: '处理中',
   resolved: '已处理',
-  rejected: '已驳回',
+  rejected: '不采纳',
 }
 
-/** 归口的中文标签 */
-const feedbackKindLabels = {
-  platform_content: '平台内容',
-  feature_suggestion: '功能建议',
-  agent_result: 'Agent 判定',
+const caseStatusLabels = {
+  created: '待审核', analyzing: '审核中', approved: '已通过', rejected: '未通过',
+  pending_human_review: '待人工复核', returned_to_author: '退回修改',
+  appealed: '申诉待复核', appeal_rejected: '申诉已驳回', closed: '已结案',
+  transferred: '已转交', failed_safe: '暂缓发布',
+}
+
+const reportStatusLabels = {
+  submitted: '待核实',
+  reviewing: '核实中',
+  resolved: '已处理',
+  dismissed: '不成立',
+  closed: '已结案',
+}
+
+const appealStatusLabels = {
+  submitted: '待复核',
+  appeal_accepted: '支持申诉',
+  appeal_rejected: '驳回申诉',
 }
 
 const currentRole = computed(() => roleMeta(authStore.role))
@@ -89,8 +156,37 @@ const availableRoles = computed(() => {
   ]
 })
 
-function saveProfile() {
-  showToast('已验证个人资料表单；此原型不会将资料保存到服务器。')
+async function saveProfile() {
+  if (profileSaving.value || !authStore.loggedIn) return
+  profileSaving.value = true
+  profileError.value = ''
+  try {
+    const profile = await apiFetch('/api/learning/profile', {
+      method: 'PUT',
+      body: {
+        display_name: displayName.value.trim(),
+        basics: { direction: direction.value.trim(), bio: bio.value.trim() },
+        preferences: preferences.value,
+      },
+    })
+    displayName.value = profile.display_name
+    authStore.displayName = profile.display_name
+    try {
+      localStorage.setItem('campus-auth', JSON.stringify({
+        token: authStore.token, userId: authStore.userId, role: authStore.role,
+        roleCodes: authStore.roleCodes, capabilities: authStore.capabilities,
+        backendSynced: authStore.backendSynced, displayName: profile.display_name,
+        contentAdmin: authStore.contentAdmin, canReview: authStore.canReview,
+      }))
+    } catch (_) {}
+    profileError.value = ''
+    showToast('个人资料已保存。')
+  } catch (error) {
+    profileError.value = error.message || '个人资料保存失败'
+    showToast(profileError.value)
+  } finally {
+    profileSaving.value = false
+  }
 }
 
 function onLogout() {
@@ -122,7 +218,9 @@ function onLogout() {
             <div>
               <h2 class="title-md">{{ profileTitle }}</h2>
               <div class="page-card-meta">
-                <span class="page-badge amber">未连接真实账号</span>
+                <span class="page-badge" :class="authStore.loggedIn ? 'green' : 'amber'">
+                  {{ authStore.loggedIn ? '已登录' : '未登录' }}
+                </span>
                 <span>专业与年级待完善</span>
               </div>
             </div>
@@ -148,9 +246,13 @@ function onLogout() {
             ></textarea>
           </div>
           <div class="page-actions">
-            <button class="solid-btn" @click="saveProfile">保存演示资料</button>
+            <button class="solid-btn" :disabled="!authStore.loggedIn || profileLoading || profileSaving" @click="saveProfile">
+              {{ profileSaving ? '正在保存…' : '保存资料' }}
+            </button>
             <button class="outline-btn" data-modal="privacy">隐私与公开设置说明</button>
           </div>
+          <p v-if="profileError" class="auth-case-note mt-12">{{ profileError }}</p>
+          <p v-else-if="!authStore.loggedIn" class="auth-case-note mt-12">登录后可保存个人资料。</p>
         </div>
 
         <div class="page-section">
@@ -172,21 +274,21 @@ function onLogout() {
         <div class="page-section">
           <div class="page-section-head">
             <div>
-              <h2>我的反馈与建议</h2>
-              <p>提交后由管理员分诊处理，处理进度会显示在下面。</p>
+              <h2>我的反馈与申诉</h2>
+              <p>查看反馈、举报和审核记录。处理说明仅向相关用户展示。</p>
             </div>
+            <button class="mini-btn" @click="refreshProgress">刷新进度</button>
           </div>
           <div class="page-actions">
-            <!--
-              早前这两个按钮走的是 `data-modal="bug"`（演示弹窗），
-              点完什么都不会发生 —— 现在接到真实的创建接口。
-            -->
+            <button class="outline-btn" data-create="feedbackBug">提交 Bug 反馈</button>
             <button class="outline-btn" data-create="feedbackContent">反馈平台内容</button>
             <button class="outline-btn" data-create="feedbackSuggest">提出功能建议</button>
+            <button class="outline-btn" data-create="reportContent">举报平台内容</button>
+            <button class="outline-btn" data-create="moderationAppeal">提交审核申诉</button>
           </div>
 
           <p v-if="feedbackError" class="auth-case-note mt-12">
-            反馈列表读取失败（后端不可达）。提交功能不受影响。
+            反馈读取失败：{{ feedbackError }}
           </p>
           <p v-else-if="!myFeedbacks.length" class="auth-case-note mt-12">
             还没有提交过反馈。反馈会进入管理员的分诊队列，处理结论会回到这里。
@@ -194,21 +296,70 @@ function onLogout() {
           <div v-else class="page-list mt-12">
             <div v-for="f in myFeedbacks" :key="f.feedback_id" class="page-list-row">
               <div class="page-list-content">
-                <strong>{{ feedbackKindLabels[f.kind] || f.kind }}</strong>
+                <strong>{{ feedbackLabel(f) }}</strong>
                 <p>{{ f.reason_text }}</p>
                 <div class="admin-item-meta">
-                  <span class="admin-item-chip">{{ f.reason_code }}</span>
-                  <span class="admin-item-chip">{{ f.severity }}</span>
+                  <span class="admin-item-chip">编号：{{ f.feedback_id }}</span>
                   <span v-if="f.target_id && f.target_id !== '-'" class="admin-item-chip">
                     目标 {{ f.target_id }}
                   </span>
                 </div>
                 <p v-if="f.resolution_note" class="auth-case-note">
-                  处理结论：{{ f.resolution_note }}
+                  {{ f.status === 'triaged' ? '处理进展' : '处理结论' }}：{{ f.resolution_note }}
                 </p>
               </div>
               <span class="page-badge" :class="f.status === 'resolved' ? 'green' : 'amber'">
                 {{ feedbackStatusLabels[f.status] || f.status }}
+              </span>
+            </div>
+          </div>
+          <p v-if="reportError" class="auth-case-note mt-12">
+            举报进度读取失败：{{ reportError }}
+          </p>
+          <div v-else-if="myReports.length" class="page-list mt-12">
+            <div v-for="r in myReports" :key="r.report_id" class="page-list-row">
+              <div class="page-list-content">
+                <strong>举报{{ r.target_type === 'forum_post' ? '论坛帖子' : '学习资源' }} · {{ r.target_id }}</strong>
+                <small>编号：{{ r.report_id }}</small>
+                <p>{{ r.reason }}</p>
+                <p v-if="r.resolution_note" class="auth-case-note">
+                  处理结论：{{ r.resolution_note }}
+                </p>
+              </div>
+              <span class="page-badge" :class="['resolved', 'closed'].includes(r.status) ? 'green' : 'amber'">
+                {{ reportStatusLabels[r.status] || r.status }}
+              </span>
+            </div>
+          </div>
+          <p v-if="appealError" class="auth-case-note mt-12">
+            申诉进度读取失败：{{ appealError }}
+          </p>
+          <p v-if="moderationCaseError" class="auth-case-note mt-12">
+            审核案件读取失败：{{ moderationCaseError }}
+          </p>
+          <div v-if="!moderationCaseError && myModerationCases.length" class="page-list mt-12">
+            <div v-for="c in myModerationCases" :key="c.case_id" class="page-list-row">
+              <div class="page-list-content">
+                <strong>审核案件 {{ c.case_id }}</strong>
+                <p>内容 {{ c.content_id }} · {{ caseStatusLabels[c.status] || c.status }}</p>
+                <p v-if="c.reason">审核说明：{{ c.reason }}</p>
+              </div>
+              <button v-if="['rejected', 'returned_to_author'].includes(c.status)"
+                      class="mini-btn" @click="appealCase(c.case_id, $event)">对此申诉</button>
+            </div>
+          </div>
+          <div v-if="!appealError && myAppeals.length" class="page-list mt-12">
+            <div v-for="a in myAppeals" :key="a.appeal_id" class="page-list-row">
+              <div class="page-list-content">
+                <strong>审核申诉 · 案件 {{ a.case_id }}</strong>
+                <small>编号：{{ a.appeal_id }}</small>
+                <p>{{ a.reason }}</p>
+                <p v-if="a.resolution_note" class="auth-case-note">
+                  复核结论：{{ a.resolution_note }}
+                </p>
+              </div>
+              <span class="page-badge" :class="a.status === 'appeal_accepted' ? 'green' : 'amber'">
+                {{ appealStatusLabels[a.status] || a.status }}
               </span>
             </div>
           </div>

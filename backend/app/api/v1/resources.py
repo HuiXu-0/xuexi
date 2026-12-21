@@ -11,11 +11,12 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 from pydantic_core import PydanticCustomError
+from sqlalchemy import select
 
 from app.api.deps import CurrentUser, DbSession, RequiredUser
 from app.core.errors import PermissionDenied
 from app.services import resource_service as svc
-from app.services.permission_service import SCOPE_PUBLISHED
+from app.services.permission_service import SCOPE_PUBLISHED, can_view_resource
 
 router = APIRouter(prefix="/api/resources", tags=["resources"])
 
@@ -140,6 +141,26 @@ class ResourceCreate(BaseModel):
         return v
 
 
+class NoteUpdate(BaseModel):
+    title: str = Field(min_length=1, max_length=255)
+    summary: str = Field(default="", max_length=8000)
+    body: str = Field(min_length=1, max_length=100000)
+    visibility: str = "campus"
+    license_code: str = "all_rights_reserved"
+    source_note: str | None = Field(default=None, max_length=255)
+    tags: list[str] = Field(default_factory=list)
+
+    @field_validator("license_code")
+    @classmethod
+    def _check_note_license(cls, v: str) -> str:
+        if v not in USAGE_LICENSES:
+            raise PydanticCustomError(
+                "invalid_license_code",
+                "使用许可必须是：" + "、".join(USAGE_LICENSES),
+            )
+        return v
+
+
 @router.get("")
 def list_resources(
     ctx: CurrentUser,
@@ -176,11 +197,125 @@ def list_resources(
     return {"total": total, "items": items, "limit": limit, "offset": offset, "scope": scope}
 
 
+@router.get("/saved")
+def list_saved_resources(ctx: RequiredUser, db: DbSession) -> dict[str, Any]:
+    """当前用户的收藏；只返回当前仍有权查看的资源。"""
+    from app.models.resources import Resource, ResourceFavorite
+
+    favorites = db.execute(
+        select(ResourceFavorite)
+        .where(ResourceFavorite.user_id == ctx.user_id)
+        .order_by(ResourceFavorite.created_at.desc())
+    ).scalars().all()
+    ids = [row.resource_id for row in favorites]
+    if not ids:
+        return {"items": []}
+    rows = db.execute(select(Resource).where(Resource.id.in_(ids))).scalars().all()
+    by_id = {row.id: row for row in rows}
+    visible = [
+        by_id[resource_id]
+        for resource_id in ids
+        if resource_id in by_id and can_view_resource(ctx, by_id[resource_id])
+    ]
+    return {"items": [svc.build_resource_card(db, ctx, row) for row in visible]}
+
+
+@router.put("/saved/{resource_id}")
+def save_resource(resource_id: str, ctx: RequiredUser, db: DbSession) -> dict[str, Any]:
+    """收藏可见资源；重复请求幂等。"""
+    from app.models.resources import Resource, ResourceFavorite
+
+    resource = db.get(Resource, resource_id)
+    if resource is None or not can_view_resource(ctx, resource):
+        raise HTTPException(status_code=404, detail="资源不存在或当前不可见")
+    favorite = db.get(ResourceFavorite, (ctx.user_id, resource_id))
+    if favorite is None:
+        db.add(ResourceFavorite(user_id=ctx.user_id, resource_id=resource_id))
+        db.commit()
+    return {"resource_id": resource_id, "saved": True}
+
+
+@router.delete("/saved/{resource_id}")
+def unsave_resource(resource_id: str, ctx: RequiredUser, db: DbSession) -> dict[str, Any]:
+    """取消当前用户自己的收藏；重复请求幂等。"""
+    from app.models.resources import ResourceFavorite
+
+    favorite = db.get(ResourceFavorite, (ctx.user_id, resource_id))
+    if favorite is not None:
+        db.delete(favorite)
+        db.commit()
+    return {"resource_id": resource_id, "saved": False}
+
+
 @router.get("/{resource_id}")
 def get_resource(resource_id: str, ctx: CurrentUser, db: DbSession) -> dict[str, Any]:
     """资源详情。无权访问时返回 404（不泄露资源是否存在）。"""
     resource = svc.require_visible_resource(db, ctx, resource_id)
     return svc.build_resource_card(db, ctx, resource)
+
+
+@router.patch("/{resource_id}/note")
+def update_note(
+    resource_id: str, payload: NoteUpdate, ctx: RequiredUser, db: DbSession
+) -> dict[str, Any]:
+    """作者编辑自己的笔记；每次编辑都回到 draft，必须重新审核。"""
+    import uuid
+
+    from app.models.resources import Resource, ResourceNote, ResourceTag, Tag
+    from app.services.permission_service import assert_can_publish
+
+    resource = db.get(Resource, resource_id)
+    if resource is None or resource.author_id != ctx.user_id:
+        raise HTTPException(status_code=404, detail="笔记不存在")
+    if resource.resource_type != "platform_note" or resource.status in {"removed", "deleted", "archived"}:
+        raise HTTPException(status_code=409, detail="该笔记当前状态不允许编辑")
+    assert_can_publish(db, ctx)
+    if payload.visibility not in {"private", "campus", "public", "members"}:
+        raise HTTPException(status_code=422, detail="可见范围不合法")
+    if payload.license_code not in USAGE_LICENSES:
+        raise HTTPException(status_code=422, detail="使用许可不合法")
+
+    resource.title = payload.title.strip()
+    resource.summary = payload.summary.strip()
+    resource.visibility = payload.visibility
+    resource.license_code = payload.license_code
+    resource.source_note = payload.source_note
+    resource.version += 1
+    resource.status = "draft"
+    resource.ft_search_text = f"{resource.title} {resource.summary} {' '.join(payload.tags)}"
+    if resource.note is None:
+        db.add(ResourceNote(resource_id=resource.id, body=payload.body))
+    else:
+        resource.note.body = payload.body
+
+    db.query(ResourceTag).filter(ResourceTag.resource_id == resource.id).delete()
+    for name in dict.fromkeys(tag.strip() for tag in payload.tags if tag.strip()):
+        tag = db.query(Tag).filter(Tag.name == name, Tag.tag_group == "tech").first()
+        if tag is None:
+            tag = Tag(id=f"tag_{uuid.uuid4().hex[:8]}", name=name, tag_group="tech", status="active")
+            db.add(tag)
+            db.flush()
+        elif tag.status != "active":
+            raise HTTPException(status_code=422, detail=f"标签「{name}」已停用")
+        db.add(ResourceTag(resource_id=resource.id, tag_id=tag.id))
+    db.commit()
+    db.refresh(resource)
+    return svc.build_resource_card(db, ctx, resource)
+
+
+@router.post("/{resource_id}/withdraw")
+def withdraw_note(resource_id: str, ctx: RequiredUser, db: DbSession) -> dict[str, Any]:
+    """作者主动下架自己已发布的笔记。"""
+    from app.models.resources import Resource
+
+    resource = db.get(Resource, resource_id)
+    if resource is None or resource.author_id != ctx.user_id:
+        raise HTTPException(status_code=404, detail="笔记不存在")
+    if resource.resource_type != "platform_note" or resource.status != "published":
+        raise HTTPException(status_code=409, detail="只有已发布笔记可以下架")
+    resource.status = "hidden"
+    db.commit()
+    return {"resource_id": resource_id, "status": resource.status}
 
 
 @router.post("", status_code=201)
@@ -195,6 +330,7 @@ def create_resource(
     import uuid
 
     from app.models.resources import (
+        Category,
         Resource,
         ResourceCompetition,
         ResourceExternal,
@@ -216,6 +352,12 @@ def create_resource(
     # 连「校级官方通知」都发得出来。权限码定义了、挂在角色上，
     # 却没有一个调用点，整套码等于装饰品。
     require_permission(ctx, "resource:write")
+    if payload.category_id:
+        category = db.get(Category, payload.category_id)
+        # 历史客户端可能仍发送尚未迁移到 categories 表的稳定分类码；
+        # 只拦截平台已明确停用的记录，未知旧码保持兼容。
+        if category is not None and category.status != "active":
+            raise HTTPException(status_code=422, detail="资源分类已停用")
 
     resource = Resource(
         id=f"res_{uuid.uuid4().hex[:12]}",
@@ -299,7 +441,7 @@ def create_resource(
         )
 
     for tag_name in payload.tags:
-        tag = db.query(Tag).filter(Tag.name == tag_name).first()
+        tag = db.query(Tag).filter(Tag.name == tag_name, Tag.tag_group == "tech").first()
         if tag is None:
             tag = Tag(
                 id=f"tag_{uuid.uuid4().hex[:8]}",
@@ -309,6 +451,8 @@ def create_resource(
             )
             db.add(tag)
             db.flush()
+        elif tag.status != "active":
+            raise HTTPException(status_code=422, detail=f"标签「{tag_name}」已停用")
         db.add(ResourceTag(resource_id=resource.id, tag_id=tag.id))
 
     db.commit()

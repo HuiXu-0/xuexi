@@ -32,7 +32,7 @@ from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -58,6 +58,7 @@ REASON_CODES = (
     "bad_explanation",
     "feature_missing",
     "experience_issue",
+    "bug_report",
     "other",
 )
 
@@ -84,6 +85,7 @@ def _require_login(ctx) -> None:
 class FeedbackCreate(BaseModel):
     """提交一条反馈。"""
 
+    model_config = ConfigDict(str_strip_whitespace=True)
     kind: str = Field(default="platform_content")
     target_id: str = Field(default="", max_length=64)
     target_type: str = Field(default="", max_length=32)
@@ -156,8 +158,8 @@ def create_feedback(
         created_at=datetime.now(),
     )
     db.add(fb)
-    db.commit()
-    db.refresh(fb)
+    # 与 record_audit 在同一个事务中提交，写审计失败时不遗留孤立反馈。
+    db.flush()
 
     record_audit(
         db,
@@ -197,7 +199,7 @@ def list_my_feedback(ctx: RequiredUser, db: DbSession) -> dict[str, Any]:
         "items": [
             {
                 "feedback_id": f.id,
-                "kind": _kind_of(f),
+                "kind": feedback_kind(f),
                 "agent_name": f.agent_name,
                 "target_type": f.target_type,
                 "target_id": f.target_id,
@@ -215,7 +217,7 @@ def list_my_feedback(ctx: RequiredUser, db: DbSession) -> dict[str, Any]:
     }
 
 
-def _kind_of(f: AgentFeedback) -> str:
+def feedback_kind(f: AgentFeedback) -> str:
     """从记录反推归口。
 
     表里存的是 `target_type`，而前端要的是「用户视角的归口」

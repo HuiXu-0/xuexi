@@ -95,7 +95,8 @@ CASE_STATUS_TRANSITIONS: dict[str, set[str]] = {
     "rejected": {"restore", "dismiss"},
     "closed": set(),
     "transferred": set(TEACHER_ACTIONS),
-    "appealed": set(TEACHER_ACTIONS),
+    "appealed": set(),  # 仅允许专用申诉接口推进
+    "appeal_rejected": set(),
     "failed_safe": set(TEACHER_ACTIONS),
 }
 

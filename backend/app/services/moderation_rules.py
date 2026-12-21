@@ -104,12 +104,26 @@ def check_deterministic(
             # 于是 url、source_note 这类**选填**字段为空也会被硬拒。
             # 后果很严重：发一篇不带链接的笔记会被规则直接拒绝，
             # 而模型明明判「未发现任何风险特征」。
-            if not (fields.get("title") or "").strip():
+            required_match = re.search(r"required_fields\s*=\s*([^\n;]+)", body)
+            required_fields = (
+                [v.strip() for v in required_match.group(1).split(",") if v.strip()]
+                if required_match else ["title"]
+            )
+            any_match = re.search(r"require_any\s*=\s*([^\n;]+)", body)
+            require_any = (
+                [v.strip() for v in any_match.group(1).split(",") if v.strip()]
+                if any_match else ["body", "url"]
+            )
+            missing = next(
+                (name for name in required_fields if not (fields.get(name) or "").strip()),
+                None,
+            )
+            if missing:
                 matched = True
-                detail = "必填字段「标题」为空"
-            elif not (fields.get("body") or "").strip() and not (fields.get("url") or "").strip():
+                detail = f"必填字段「{missing}」为空"
+            elif require_any and not any((fields.get(name) or "").strip() for name in require_any):
                 matched = True
-                detail = "正文与链接至少需要填写一项"
+                detail = f"以下字段至少填写一项：{'、'.join(require_any)}"
 
         elif rule.name == "内容长度超限":
             limit = 20000
@@ -123,8 +137,13 @@ def check_deterministic(
                     break
 
         elif rule.name == "恶意链接域名":
+            domain_match = re.search(r"blocked_domains\s*=\s*([^\n]+)", body)
+            patterns = (
+                [v.strip() for v in domain_match.group(1).split(",") if v.strip()]
+                if domain_match else list(BLOCKED_DOMAIN_PATTERNS)
+            )
             for fname, value in fields.items():
-                for pattern in BLOCKED_DOMAIN_PATTERNS:
+                for pattern in patterns:
                     if pattern in (value or ""):
                         matched = True
                         detail = f"字段「{fname}」包含被禁用的域名"
@@ -136,7 +155,9 @@ def check_deterministic(
                     break
 
         elif rule.name == "高频重复提交":
-            if recent_submissions and len(recent_submissions) >= REPEAT_SUBMIT_THRESHOLD:
+            threshold_match = re.search(r"threshold\s*=\s*(\d+)", body)
+            threshold = int(threshold_match.group(1)) if threshold_match else REPEAT_SUBMIT_THRESHOLD
+            if recent_submissions and len(recent_submissions) >= max(1, threshold):
                 matched = True
                 detail = f"短时间内重复提交 {len(recent_submissions)} 次"
 
@@ -189,7 +210,16 @@ def create_rule_version(
         )
         .limit(1)
     ).scalar_one_or_none()
-    next_version = (current.version + 1) if current else 1
+    rule = db.get(ModerationRule, rule_id)
+    if rule is None:
+        raise ValueError(f"审核规则不存在：{rule_id}")
+    latest_version = db.execute(
+        select(ModerationRuleVersion.version)
+        .where(ModerationRuleVersion.rule_id == rule_id)
+        .order_by(ModerationRuleVersion.version.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    next_version = (latest_version + 1) if latest_version else 1
 
     if current:
         current.is_current = False
@@ -205,6 +235,8 @@ def create_rule_version(
         is_current=True,
     )
     db.add(version)
-    db.commit()
-    db.refresh(version)
+    # 规则引擎当前读取 ModerationRule.body；与版本写入同一事务同步更新，
+    # 避免出现「版本已切换但执行仍用旧内容」的窗口。
+    rule.body = body
+    db.flush()
     return version

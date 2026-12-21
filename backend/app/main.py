@@ -27,6 +27,7 @@ from app.api.v1 import (
     llm_providers,
     moderation,
     resources,
+    reports,
     teacher_views,
     search,
 )
@@ -104,6 +105,7 @@ app.add_middleware(
 # ── 路由 ──
 app.include_router(auth.router)
 app.include_router(resources.router)
+app.include_router(reports.router)
 app.include_router(forum.router)
 app.include_router(forum_actions.router)
 app.include_router(case_authorizations.router)
