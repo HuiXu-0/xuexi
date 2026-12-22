@@ -420,6 +420,8 @@ def test_reviewer_with_empty_scope_cannot_act_out_of_scope(client, db, seeded):
 
     # competition 不在默认范围内
     rid = _make_resource(db, "竞赛条目", "某个比赛", status="published")
+    db.get(Resource, rid).resource_type = "competition"
+    db.commit()
     r = client.post(
         "/api/moderation/check",
         headers=admin_h,

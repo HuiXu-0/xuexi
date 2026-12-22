@@ -1,10 +1,10 @@
 <script setup>
+const localMode = import.meta.env.DEV
+import { readResource, resourceRevision } from '../services/resourceActions.js'
 import { onMounted, ref, computed, watch, watchEffect } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import EmptyState from '../components/EmptyState.vue'
-import RelatedBlock from '../components/RelatedBlock.vue'
-import { caseFilters, cases } from '../data/pages.js'
-import { demoStore } from '../stores/demo.js'
+import { caseFilters } from '../data/pages.js'
 import { openCreateForm } from '../composables/useModal.js'
 import { createSchemas } from '../data/createSchemas.js'
 import { showToast } from '../composables/useToast.js'
@@ -12,15 +12,12 @@ import {
   caseSections,
   sectionStates,
   recommendStates,
-  getAuthorization,
-  confirmAuthorization,
-  revokeAuthorization,
 } from '../stores/caseAuth.js'
 import { useApiList } from '../composables/useApiList.js'
 import { apiFetch } from '../services/api.js'
 import { registerCreateSchema } from '../stores/createBus.js'
 import { authStore } from '../stores/auth.js'
-import { mapResourceCard, mergeByTitle } from '../services/resourceCard.js'
+import { mapResourceCard } from '../services/resourceCard.js'
 
 /** 分项公开状态的可选项 */
 const sectionOptions = [
@@ -32,22 +29,12 @@ const sectionOptions = [
 const category = ref('all')
 const query = ref('')
 
-const categoryLabels = { hardware: '智能硬件', ai: '人工智能', software: '软件项目', other: '其他' }
-const visibilityLabels = { personal: '仅自己可见', campus: '校内展示', public: '公开展示' }
-
-/**
- * 从后端读列表。
- *
- * 后端不可达（静态站点访问不到本机 8000 端口）时退回前端自带的静态数据，
- * 并在界面上说明「当前展示的是内置示例内容」——
- * 不能让用户以为看到的是真实数据。
- */
 const {
   items: backendItems,
   error: listError,
   loading: listLoading,
   load: loadList,
-} = useApiList('/api/resources?resource_type=project_case&scope=published', { fallback: cases })
+} = useApiList('/api/resources?resource_type=project_case&scope=published')
 
 /**
  * 我收到的推荐申请（案例作者视角）。
@@ -66,41 +53,8 @@ onMounted(() => {
   loadAuths()
 })
 
-const allCases = computed(() => {
-  const local = [
-    ...demoStore.cases.map((c) => ({
-      id: `local-${c.title}`,
-      category: c.category || 'other',
-      badges: [
-        ['green', categoryLabels[c.category] || '其他'],
-        [null, visibilityLabels[c.visibility] || '范围待确认'],
-      ],
-      demoLabel: '本地新建',
-      title: c.title,
-      desc: c.summary,
-      tags: ['实践成果', '作者授权需确认'],
-      metas: ['贡献者：待核验', '附件默认不公开'],
-      detailItem: null,
-      footBadge: ['amber', '待确认'],
-      keywords: `${c.title} ${c.summary} ${c.details || ''}`,
-      isLocal: true,
-    })),
-  ]
-  /**
-   * 后端优先。
-   *
-   * - 后端可达 → 显示后端内容 + 本地新建（按标题去重）
-   * - 后端不可达 → 退回静态示例数据，并在界面上标注
-   *
-   * 静态数据本身已经由种子导入数据库，所以后端可达时**不能再拼一遍** ——
-   * 那会让同一条内容出现两次。
-   */
-  if (listError.value) return [...local, ...cases]
-  return mergeByTitle(
-    backendItems.value.map((card) => mapResourceCard(card, 'case')),
-    local,
-  )
-})
+watch(resourceRevision, loadList)
+const allCases = computed(() => backendItems.value.map(card => mapResourceCard(card, 'case')))
 
 const visible = computed(() => {
   const q = query.value.trim().toLowerCase()
@@ -179,54 +133,22 @@ const authMap = computed(() => {
   return map
 })
 
-/** 默认授权状态：未发起推荐，8 类内容全部「待作者确认」 */
-function defaultAuth(caseId) {
-  return {
-    id: '',
-    case_id: caseId,
-    state: 'none',
-    sections: Object.fromEntries(caseSections.map((s) => [s.key, s.def])),
-    note: '',
-    updatedAt: '',
-  }
-}
-
-/**
- * 读取某案例的授权状态。
- *
- * 后端优先；后端不可达时退回本地的 demoStore（演示态）。
- */
 function authOf(caseId) {
-  if (!authListError.value) {
-    const remote = authMap.value[caseId]
-    if (remote) {
-      return {
-        ...remote,
-        sections: remote.sections || {},
-        updatedAt: remote.updated_at || remote.updatedAt || '',
-      }
-    }
-    return defaultAuth(caseId)
-  }
-  return getAuthorization(caseId)
+  return authMap.value[caseId] || { state: 'none' }
 }
 
-/** 当前选中的案例 */
-const pendingCase = computed(() => {
-  const id = selectedCaseId.value || allCases.value[0]?.id
-  return allCases.value.find((c) => c.id === id) || null
+const pendingCase = computed(() => authMap.value[selectedCaseId.value] || authItems.value[0] || null)
+const pendingAuth = pendingCase
+watch(authItems, () => {
+  if (!authMap.value[selectedCaseId.value]) selectedCaseId.value = authItems.value[0]?.case_id || ''
 })
-
-const pendingAuth = computed(() =>
-  pendingCase.value ? getAuthorization(pendingCase.value.id) : null
-)
 
 /** 草稿：逐项公开状态 */
 const draftSections = ref({})
 
 /* 切换案例时载入该案例的当前授权状态作为草稿 */
 watch(
-  () => pendingCase.value?.id,
+  pendingCase,
   () => {
     if (pendingAuth.value) {
       draftSections.value = { ...pendingAuth.value.sections }
@@ -243,19 +165,9 @@ watch(
  */
 async function onAcceptAuth() {
   if (!pendingCase.value) return
-  const auth = authOf(pendingCase.value.id)
+  const auth = pendingAuth.value
   if (!auth.id) {
     showToast('该案例没有待确认的推荐申请。')
-    return
-  }
-  if (authListError.value) {
-    /* 后端不可达 → 退回本地演示，并说明没有保存到服务器 */
-    const result = confirmAuthorization(pendingCase.value.id, draftSections.value, 'accepted')
-    showToast(
-      `未保存到服务器（后端不可达），当前仅本地演示：${
-        result.state === 'modified' ? '已接受推荐，并按你调整后的范围公开。' : '已接受推荐。'
-      }`
-    )
     return
   }
   try {
@@ -273,14 +185,9 @@ async function onAcceptAuth() {
 /** 拒绝推荐申请 */
 async function onRejectAuth() {
   if (!pendingCase.value) return
-  const auth = authOf(pendingCase.value.id)
+  const auth = pendingAuth.value
   if (!auth.id) {
     showToast('该案例没有待确认的推荐申请。')
-    return
-  }
-  if (authListError.value) {
-    confirmAuthorization(pendingCase.value.id, draftSections.value, 'rejected')
-    showToast('未保存到服务器（后端不可达），当前仅本地演示：已拒绝本次推荐申请。')
     return
   }
   try {
@@ -298,14 +205,9 @@ async function onRejectAuth() {
 /** 撤回尚未授权继续展示的内容（§5.6.6 第 7 步） */
 async function onRevokeAuth() {
   if (!pendingCase.value) return
-  const auth = authOf(pendingCase.value.id)
+  const auth = pendingAuth.value
   if (!auth.id) {
     showToast('该案例没有可撤回的授权记录。')
-    return
-  }
-  if (authListError.value) {
-    revokeAuthorization(pendingCase.value.id, ['detail', 'doc', 'code'])
-    showToast('未保存到服务器（后端不可达），当前仅本地演示：已撤回部分授权。')
     return
   }
   try {
@@ -331,7 +233,7 @@ async function onRevokeAuth() {
           展示真实项目、竞赛成果和实践复盘，帮助其他学生理解从想法到实现的过程。教师推荐不自动等同于学生授权。
         </p>
       </div>
-      <div class="page-heading-actions">
+      <div v-if="localMode" class="page-heading-actions">
         <!--
           发起推荐（设计书 §6.3.1）。
           只有教师/管理员能发起 —— 后端也会再挡一次，
@@ -346,16 +248,12 @@ async function onRevokeAuth() {
 
     <div class="page-callout">
       <AppIcon name="i-shield" />
-      <div>作者可分别控制封面、演示视频、原理说明、附件、源码链接和成员信息的展示范围。演示内容不代表真实获奖或官方背书。</div>
+      <div>作者可分别控制封面、演示视频、原理说明、附件、源码链接和成员信息的展示范围。</div>
     </div>
 
-    <!-- 后端不可达时退回静态示例数据 —— 必须说清楚，否则用户以为看到的是真实数据 -->
-    <div v-if="listError" class="page-callout">
-      <AppIcon name="i-info" />
-      <div>
-        当前展示的是<strong>内置示例内容</strong> —— 后端未连接，读取失败：{{ listError }}。
-        启动本机后端后，本页会自动改为显示数据库中的真实内容。
-      </div>
+    <p v-if="listLoading" role="status">正在读取内容…</p>
+    <div v-else-if="listError" class="page-callout" role="alert">
+      读取失败：{{ listError }} <button class="mini-btn" @click="loadList">重试</button>
     </div>
 
     <div class="page-toolbar">
@@ -408,24 +306,22 @@ async function onRevokeAuth() {
           <span v-for="m in c.metas" :key="m">{{ m }}</span>
         </div>
         <div class="page-card-footer">
-          <button v-if="c.detailItem" class="open-card" :data-item="c.detailItem">查看案例</button>
+          <button v-if="c.resourceId" class="open-card" @click="readResource(c.resourceId, $event)">查看案例</button>
           <button v-else class="mini-btn" :data-page-item="c.title">查看案例</button>
           <span class="page-badge" :class="c.footBadge[0]">{{ c.footBadge[1] }}</span>
         </div>
 
-        <!-- 相关内容（设计书 §9.3）：笔记↔案例、竞赛↔案例 等关联 -->
-        <RelatedBlock :title="c.title" :limit="3" heading="相关内容" />
       </article>
 
       <EmptyState
-        v-if="!visible.length"
+        v-if="!listError && !listLoading && !visible.length"
         icon="i-spark"
         message="没有找到匹配的实践案例"
-        hint="可尝试更短的关键词、切换到「全部」分类，或发布你自己的项目案例。"
+        hint="可尝试更短的关键词、切换到「全部」分类。"
         action-text="清除筛选条件"
         @action="resetFilter"
       >
-        <button class="mini-btn" @click="openCreateCase">发布项目案例</button>
+        <button v-if="localMode" class="mini-btn" @click="openCreateCase">发布项目案例</button>
       </EmptyState>
     </div>
 
@@ -467,29 +363,18 @@ async function onRevokeAuth() {
           </div>
         </div>
 
-        <!--
-          案例选择器**始终显示**。
-          早前它被包在 `v-if="!pendingCase"` 里 —— 而 pendingCase 只要有案例
-          就非 null（默认取第一个），于是这个下拉永远不渲染：
-          用户看不到自己其它案例的授权状态，也没法切换。
-        -->
-        <div class="auth-picker">
-          <label class="auth-picker-label" for="authCaseSelect">选择一个案例查看授权状态</label>
+        <p v-if="authListError" role="alert">授权读取失败：{{ authListError }} <button class="mini-btn" @click="loadAuths">重试</button></p>
+        <p v-else-if="!authItems.length">暂无需要你确认的推荐。</p>
+        <div v-else class="auth-picker">
+          <label class="auth-picker-label" for="authCaseSelect">选择收到推荐的案例</label>
           <select id="authCaseSelect" v-model="selectedCaseId" class="page-select select-full">
-            <option v-for="c in allCases" :key="c.id" :value="c.id">{{ c.title }}</option>
+            <option v-for="c in authMap" :key="c.id" :value="c.case_id">{{ c.case_title }}</option>
           </select>
         </div>
-
-        <!--
-          案例选择器与授权详情同时显示。
-          早前这里是 `v-if` / `v-else` 的互斥结构 —— 选择器在 `!pendingCase` 时
-          才渲染，而 pendingCase 只要有案例就非 null，于是选择器永远不出现，
-          用户只能操作第一个案例。
-        -->
         <div v-if="pendingCase" class="auth-case">
           <div class="auth-case-head">
             <div>
-              <strong>{{ pendingCase?.title }}</strong>
+              <strong>{{ pendingCase?.case_title }}</strong>
               <small>
                 当前状态：{{ recommendStates[pendingAuth.state]?.label }} ·
                 {{ recommendStates[pendingAuth.state]?.desc }}
@@ -524,12 +409,12 @@ async function onRevokeAuth() {
           </div>
 
           <div class="auth-case-actions">
-            <button class="solid-btn" @click="onAcceptAuth">接受推荐并按此范围公开</button>
-            <button class="outline-btn" @click="onRejectAuth">拒绝本次推荐</button>
-            <button class="outline-btn" @click="onRevokeAuth">撤回未授权内容</button>
+            <button v-if="pendingAuth.state === 'pending'" class="solid-btn" @click="onAcceptAuth">确认推荐范围</button>
+            <button v-if="pendingAuth.state === 'pending'" class="outline-btn" @click="onRejectAuth">拒绝本次推荐</button>
+            <button v-if="['accepted', 'modified'].includes(pendingAuth.state)" class="outline-btn" @click="onRevokeAuth">撤回未授权内容</button>
           </div>
           <p class="auth-case-note">
-            当前为前端演示，授权状态只保存在本页内存中，刷新即清空，不会真实发布任何内容。
+            授权决定由平台记录，不会自动发布案例。
           </p>
         </div>
       </div>

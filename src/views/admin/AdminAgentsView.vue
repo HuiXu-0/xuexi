@@ -1,4 +1,5 @@
 <script setup>
+const localMode = import.meta.env.DEV
 import { onMounted, computed, ref } from 'vue'
 import AdminShell from '../../components/AdminShell.vue'
 import { useApiList } from '../../composables/useApiList.js'
@@ -111,7 +112,7 @@ const configs = computed(() => {
       note: rt.note || a.note,
     }
   })
-  if (configError.value) return local
+  if (configError.value) return []
   const remote = remoteConfigs.value.map((c) => {
     const base = local.find((x) => x.key === c.agent_key)
     return {
@@ -123,7 +124,7 @@ const configs = computed(() => {
       note: c.note || base?.note || '',
     }
   })
-  return remote.length ? remote : local
+  return remote
 })
 
 const pending = ref({ key: '', action: '' })
@@ -212,11 +213,10 @@ async function confirm({ reason, caseNo }) {
       <AppIcon name="i-shield" />
       <div>
         不允许 Agent 自行修改权限、绕过审核规则或取得管理员角色。
-        置信度阈值决定「有多少内容由 Agent 直接放行」——
-        下调会增加人工复核量，上调会增加自动放行量，所以调整必须留痕。
-        上述开关会写入服务器的平台配置并留痕（阈值与范围调整属于高影响操作，必须填理由）。
+        此处仅显示保存的配置，不代表实际调用效果。试点暂不开放配置调整。
       </div>
     </div>
+    <p v-if="configError" role="alert">配置读取失败：{{ configError }} <button class="mini-btn" @click="loadConfigs">重试</button></p>
 
     <div v-for="cfg in configs" :key="cfg.key" class="agent-card">
       <div class="agent-icon"><AppIcon :name="cfg.icon" /></div>
@@ -231,7 +231,7 @@ async function confirm({ reason, caseNo }) {
           </span>
         </div>
         <p class="auth-case-note">{{ cfg.note }}</p>
-        <div class="page-actions mt-12">
+        <div v-if="localMode" class="page-actions mt-12">
           <button class="mini-btn" @click="ask(cfg, 'toggle')">
             {{ cfg.enabled ? '停用' : '启用' }}
           </button>

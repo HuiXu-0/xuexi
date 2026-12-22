@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
 /**
@@ -37,12 +37,21 @@ function resolveBase() {
 
 const base = resolveBase()
 
-export default defineConfig({
-  base,
-  plugins: [vue()],
-  build: {
-    // assetsDir 设为 static：站点静态图片目录，
-    // 避免与 Vite 打包产物目录重名。
-    assetsDir: 'static',
-  },
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), 'VITE_')
+  if (env.VITE_RELEASE_TARGET === 'pilot') {
+    const api = env.VITE_API_BASE?.trim()
+    if (!api || !/^https:\/\//i.test(api) || ['localhost', '127.0.0.1', '[::1]'].includes(new URL(api).hostname)) {
+      throw new Error('试点构建必须配置独立的 HTTPS VITE_API_BASE')
+    }
+  }
+  return {
+    base,
+    plugins: [vue()],
+    build: {
+      // assetsDir 设为 static：站点静态图片目录，
+      // 避免与 Vite 打包产物目录重名。
+      assetsDir: 'static',
+    },
+  }
 })

@@ -252,7 +252,7 @@ async function test(card) {
 
     <div v-if="loadError" class="page-callout warn">
       <AppIcon name="i-warning" />
-      <div>无法读取后端配置：{{ loadError }}。请确认后端服务已启动（默认 http://127.0.0.1:8000）。</div>
+      <div>无法读取后端配置：{{ loadError }}。请确认平台服务可用。</div>
     </div>
 
     <div class="model-card-grid">

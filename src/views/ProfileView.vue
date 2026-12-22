@@ -6,7 +6,7 @@ import { profileContentLinks } from '../data/pages.js'
 import { feedbackLabel, roleMeta } from '../data/dict.js'
 import { createSchemas } from '../data/createSchemas.js'
 import { openCreateForm } from '../composables/useModal.js'
-import { authStore, signOut } from '../stores/auth.js'
+import { authStore, signOut, syncProfileName } from '../stores/auth.js'
 import { showToast } from '../composables/useToast.js'
 import { useApiList } from '../composables/useApiList.js'
 import { feedbackBus } from '../stores/feedbackBus.js'
@@ -21,10 +21,10 @@ const router = useRouter()
  * 与右上角的当前身份矛盾（设计书 §3.1 身份要前后一致）。
  * 未登录时回落到当前角色的默认演示名。
  */
-const displayName = ref(authStore.displayName || `${roleMeta(authStore.role).label}演示账号`)
+const displayName = ref(authStore.displayName || `${roleMeta(authStore.role).label}账号`)
 const direction = ref('')
 const bio = ref('')
-const preferences = ref({})
+const profileVersion = ref(null)
 const profileLoading = ref(false)
 const profileSaving = ref(false)
 const profileError = ref('')
@@ -69,13 +69,15 @@ function refreshProgress() {
 async function loadProfile() {
   if (!authStore.loggedIn) return
   profileLoading.value = true
+  profileVersion.value = null
   profileError.value = ''
   try {
     const profile = await apiFetch('/api/learning/profile')
     displayName.value = profile.display_name || authStore.displayName
     direction.value = profile.basics?.direction || ''
     bio.value = profile.basics?.bio || ''
-    preferences.value = profile.preferences || {}
+    profileVersion.value = profile.profile_version
+    syncProfileName(profile)
   } catch (error) {
     profileError.value = error.message || '个人资料读取失败'
   } finally {
@@ -130,7 +132,7 @@ const currentRole = computed(() => roleMeta(authStore.role))
 const currentRoute = computed(() => route.name)
 
 /** 标题用当前身份的显示名 */
-const profileTitle = computed(() => authStore.displayName || `${currentRole.value.label}演示账号`)
+const profileTitle = computed(() => authStore.displayName || `${currentRole.value.label}账号`)
 
 /**
  * 当前身份可用的工作台。
@@ -157,7 +159,7 @@ const availableRoles = computed(() => {
 })
 
 async function saveProfile() {
-  if (profileSaving.value || !authStore.loggedIn) return
+  if (profileSaving.value || !authStore.loggedIn || profileVersion.value === null) return
   profileSaving.value = true
   profileError.value = ''
   try {
@@ -166,22 +168,16 @@ async function saveProfile() {
       body: {
         display_name: displayName.value.trim(),
         basics: { direction: direction.value.trim(), bio: bio.value.trim() },
-        preferences: preferences.value,
+        base_version: profileVersion.value,
       },
     })
     displayName.value = profile.display_name
-    authStore.displayName = profile.display_name
-    try {
-      localStorage.setItem('campus-auth', JSON.stringify({
-        token: authStore.token, userId: authStore.userId, role: authStore.role,
-        roleCodes: authStore.roleCodes, capabilities: authStore.capabilities,
-        backendSynced: authStore.backendSynced, displayName: profile.display_name,
-        contentAdmin: authStore.contentAdmin, canReview: authStore.canReview,
-      }))
-    } catch (_) {}
+    profileVersion.value = profile.profile_version
+    syncProfileName(profile)
     profileError.value = ''
     showToast('个人资料已保存。')
   } catch (error) {
+    if (error.status === 409) profileVersion.value = null
     profileError.value = error.message || '个人资料保存失败'
     showToast(profileError.value)
   } finally {
@@ -191,7 +187,7 @@ async function saveProfile() {
 
 function onLogout() {
   signOut()
-  showToast('已退出当前演示身份，回到登录界面。')
+  showToast('已退出当前账号，回到登录界面。')
   router.push({ name: 'login' })
 }
 </script>
@@ -246,9 +242,10 @@ function onLogout() {
             ></textarea>
           </div>
           <div class="page-actions">
-            <button class="solid-btn" :disabled="!authStore.loggedIn || profileLoading || profileSaving" @click="saveProfile">
+            <button class="solid-btn" :disabled="!authStore.loggedIn || profileVersion === null || profileLoading || profileSaving" @click="saveProfile">
               {{ profileSaving ? '正在保存…' : '保存资料' }}
             </button>
+            <button v-if="profileError" class="mini-btn" @click="loadProfile">重新读取服务器资料</button>
             <button class="outline-btn" data-modal="privacy">隐私与公开设置说明</button>
           </div>
           <p v-if="profileError" class="auth-case-note mt-12">{{ profileError }}</p>
@@ -405,7 +402,7 @@ function onLogout() {
 
         <div class="page-callout mt-12">
           <AppIcon name="i-info" />
-          <div>正式平台应根据经验证的身份、角色和业务授权控制入口和操作权限。当前为原型演示，身份切换需退出后重新登录。</div>
+          <div>操作权限由平台根据当前账号和授权范围确定。更换账号请先退出登录。</div>
         </div>
 
         <button class="outline-btn w-full justify-center mt-12" @click="onLogout">

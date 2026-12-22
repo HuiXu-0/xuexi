@@ -67,9 +67,12 @@ def get_profile(db: Session, user_id: str) -> LearningProfile | None:
 
 
 def upsert_profile(
-    db: Session, user_id: str, basics: dict[str, Any], preferences: dict[str, Any]
+    db: Session, user_id: str, basics: dict[str, Any], preferences: dict[str, Any],
+    *, base_version: int | None = None,
 ) -> LearningProfile:
-    profile = get_profile(db, user_id)
+    profile = db.get(LearningProfile, user_id, with_for_update=True, populate_existing=True)
+    if base_version is not None and base_version != (profile.profile_version if profile else 0):
+        raise ConflictError("资料已在其他页面更新，请重新读取后再保存。")
     if profile is None:
         profile = LearningProfile(
             user_id=user_id,
@@ -80,8 +83,11 @@ def upsert_profile(
         )
         db.add(profile)
     else:
-        profile.basics = json.dumps(basics, ensure_ascii=False)
-        profile.preferences = json.dumps(preferences, ensure_ascii=False)
+        # 只覆盖明确提交的键；空字符串表示用户主动清空可选字段。
+        profile.basics = json.dumps({**json.loads(profile.basics), **basics}, ensure_ascii=False)
+        profile.preferences = json.dumps(
+            {**json.loads(profile.preferences), **preferences}, ensure_ascii=False
+        )
         profile.profile_version += 1
         profile.updated_at = datetime.now()
     db.commit()

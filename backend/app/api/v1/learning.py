@@ -29,6 +29,7 @@ AGENT_KEY = "learning_planning_agent"
 
 
 class ProfileUpdate(BaseModel):
+    base_version: int | None = Field(default=None, ge=0)
     basics: dict[str, Any] = Field(default_factory=dict)
     preferences: dict[str, Any] = Field(default_factory=dict)
     display_name: str | None = Field(default=None, min_length=1, max_length=128)
@@ -95,14 +96,17 @@ def get_profile(ctx: RequiredUser, db: DbSession) -> dict[str, Any]:
 def update_profile(
     payload: ProfileUpdate, ctx: RequiredUser, db: DbSession
 ) -> dict[str, Any]:
-    user = db.get(User, ctx.user_id or "")
+    # 先锁账号，首次创建画像时也能串行校验版本。
+    user = db.get(User, ctx.user_id or "", with_for_update=True, populate_existing=True)
     if user is None:
         raise HTTPException(status_code=404, detail="账号不存在")
     if payload.display_name is not None:
         user.display_name = payload.display_name.strip()
         if not user.display_name:
             raise HTTPException(status_code=422, detail="显示名称不能为空")
-    profile = svc.upsert_profile(db, ctx.user_id or "", payload.basics, payload.preferences)
+    profile = svc.upsert_profile(
+        db, ctx.user_id or "", payload.basics, payload.preferences, base_version=payload.base_version
+    )
     return {
         "user_id": profile.user_id,
         "display_name": user.display_name,

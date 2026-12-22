@@ -34,7 +34,12 @@ try {
     await page.locator('#authIdentifier').fill(role)
     await page.locator('#authPassword').fill(process.env.TEST_LOGIN_PASSWORD)
     await page.locator('.auth-submit').click()
-    await page.waitForURL(base + (role === 'student' ? '/' : '/admin'))
+    try {
+      await page.waitForURL(base + (role === 'student' ? '/' : '/admin'))
+    } catch (err) {
+      console.error('登录未完成', role, errors, await page.locator('.auth-notice, .auth-error').allTextContents())
+      throw err
+    }
     return page
   }
 

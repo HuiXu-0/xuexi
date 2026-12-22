@@ -3,8 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import AdminShell from '../../components/AdminShell.vue'
 import AppIcon from '../../components/AppIcon.vue'
 import AdminReasonForm from '../../components/AdminReasonForm.vue'
-import { adminStore, applyAdminAction } from '../../stores/admin.js'
-import { accountSeeds, accountStates, punishmentLevels } from '../../data/admin.js'
+import { accountStates, punishmentLevels } from '../../data/admin.js'
 import { apiFetch } from '../../services/api.js'
 import { showToast } from '../../composables/useToast.js'
 
@@ -12,7 +11,6 @@ const roleFilter = ref('all')
 const statusFilter = ref('all')
 const keyword = ref('')
 
-const source = ref('local') // 'remote' | 'local'
 const loading = ref(false)
 const loadError = ref('')
 const remoteUsers = ref([])
@@ -61,16 +59,10 @@ async function loadAccounts() {
       ? `?keyword=${encodeURIComponent(keyword.value.trim())}`
       : ''
     const data = await apiFetch(`/api/admin/accounts${q}`)
-    source.value = 'remote'
     remoteUsers.value = (data.items || []).map(mapRemoteAccount)
   } catch (err) {
-    if (err?.status === 403) {
-      source.value = 'remote'
-      remoteUsers.value = []
-      loadError.value = err.message || '仅平台管理员可查看并管理账号。'
-    } else {
-      source.value = 'local'
-    }
+    remoteUsers.value = []
+    loadError.value = err?.message || '读取失败，请重试。'
   } finally {
     loading.value = false
   }
@@ -78,22 +70,7 @@ async function loadAccounts() {
 
 onMounted(loadAccounts)
 
-const accounts = computed(() => {
-  if (source.value === 'remote') return remoteUsers.value
-  return accountSeeds.map((a) => {
-    const rt = adminStore.accounts[a.id] || {}
-    const status = rt.status || a.status
-    return {
-      ...a,
-      status,
-      scope: rt.scope || a.scope,
-      violations: rt.violations ?? a.violations,
-      appealNote: rt.appealNote || '',
-      appealResult: rt.appealResult || '',
-      capabilities: [],
-    }
-  })
-})
+const accounts = remoteUsers
 
 const filtered = computed(() =>
   accounts.value.filter((a) => {
@@ -174,87 +151,37 @@ async function confirm({ reason, caseNo }) {
   if (!acc) return
   const action = pending.value.action
 
-  if (source.value === 'remote') {
-    const trimmed = String(reason || '').trim()
-    if (!trimmed) {
-      showToast('高影响账号操作必须填写处理理由。')
-      return
-    }
-    try {
-      const body = { action, reason: trimmed }
-      if (action === 'assign' || action === 'revoke') {
-        body.capability = selectedCapability.value
-      }
-      if (action === 'assignRole') {
-        body.action = 'assign'
-        body.role_code = selectedRole.value
-      }
-      if (action === 'revokeRole') {
-        body.action = 'revoke'
-        body.role_code = selectedRole.value
-      }
-      if (action === 'restrict') {
-        body.scope = 'restrict_publish'
-      }
-      const res = await apiFetch(`/api/admin/accounts/${encodeURIComponent(acc.id)}/action`, {
-        method: 'POST',
-        body,
-      })
-      cancel()
-      showToast(`${res.result || '操作已执行'}，并已写入审计日志。`)
-      await loadAccounts()
-    } catch (err) {
-      showToast(err?.message || '账号操作失败。')
-    }
+  const trimmed = String(reason || '').trim()
+  if (!trimmed) {
+    showToast('高影响账号操作必须填写处理理由。')
     return
   }
-
-  const map = {
-    assign: { type: 'assign', status: 'normal' },
-    revoke: { type: 'revoke', status: 'restricted' },
-    assignRole: { type: 'assign', status: 'normal', roleChange: 'add' },
-    revokeRole: { type: 'revoke', status: 'normal', roleChange: 'remove' },
-    restrict: { type: 'restrict', status: 'restricted' },
-    release: { type: 'release', status: 'normal' },
-    ban: { type: 'ban', status: 'banned' },
-    unban: { type: 'unban', status: 'normal' },
-    appeal: { type: 'appeal', status: 'normal' },
+  try {
+    const body = { action, reason: trimmed }
+    if (action === 'assign' || action === 'revoke') {
+      body.capability = selectedCapability.value
+    }
+    if (action === 'assignRole') {
+      body.action = 'assign'
+      body.role_code = selectedRole.value
+    }
+    if (action === 'revokeRole') {
+      body.action = 'revoke'
+      body.role_code = selectedRole.value
+    }
+    if (action === 'restrict') {
+      body.scope = 'restrict_publish'
+    }
+    const res = await apiFetch(`/api/admin/accounts/${encodeURIComponent(acc.id)}/action`, {
+      method: 'POST',
+      body,
+    })
+    cancel()
+    showToast(`${res.result || '操作已执行'}，并已写入审计日志。`)
+    await loadAccounts()
+  } catch (err) {
+    showToast(err?.message || '账号操作失败。')
   }
-  const cfg = map[action]
-  if (!cfg) return
-
-  const res = applyAdminAction({
-    type: cfg.type,
-    target: `${acc.name}（${acc.id}）`,
-    reason,
-    caseNo: caseNo || acc.id,
-    mutate: () => {
-      const cur = adminStore.accounts[acc.id] || {}
-      /* 基础角色变更：本地演示数据只更新展示用的角色文案 */
-      let roleText = acc.role
-      if (cfg.roleChange) {
-        const label = ROLE_LABELS[selectedRole.value] || selectedRole.value
-        const parts = String(acc.role || '')
-          .split('、')
-          .filter((p) => p && p !== label)
-        if (cfg.roleChange === 'add') parts.push(label)
-        roleText = parts.length ? parts.join('、') : '未分配'
-      }
-      adminStore.accounts[acc.id] = {
-        ...cur,
-        status: cfg.status,
-        scope: cfg.status === 'normal' ? '仅本人内容' : cur.scope || acc.scope,
-        role: roleText,
-        violations: cur.violations ?? acc.violations,
-        appealNote: action === 'appeal' ? reason : cur.appealNote,
-        appealResult: action === 'appeal' ? '申诉已受理，处罚已复核调整' : cur.appealResult,
-      }
-      return `账号状态变更为「${accountStates[cfg.status]?.label}」`
-    },
-  })
-
-  cancel()
-  showToast(res.message)
 }
 </script>
 
@@ -265,9 +192,7 @@ async function confirm({ reason, caseNo }) {
       <div>
         处罚应按情节分级，不应仅因一次低风险内容问题就自动实施永久封禁。
         封禁与限制支持申诉；涉及权限变化与封禁解封的操作都会写入操作审计记录。
-        <span class="page-badge ml-8" :class="source === 'remote' ? 'green' : 'amber'">
-          {{ source === 'remote' ? '实时后端数据' : '本地演示数据' }}
-        </span>
+        <button class="mini-btn" :disabled="loading" @click="loadAccounts">刷新列表</button>
       </div>
     </div>
 

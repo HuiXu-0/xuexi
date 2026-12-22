@@ -1,9 +1,10 @@
 <script setup>
+const localMode = import.meta.env.DEV
 import { computed, ref, onMounted } from 'vue'
 import AdminShell from '../../components/AdminShell.vue'
 import AppIcon from '../../components/AppIcon.vue'
 import AdminReasonForm from '../../components/AdminReasonForm.vue'
-import { configSeeds, configMeta } from '../../data/admin.js'
+import { configMeta } from '../../data/admin.js'
 import { showToast } from '../../composables/useToast.js'
 import { apiFetch } from '../../services/api.js'
 
@@ -25,6 +26,7 @@ async function loadConfig() {
     remoteConfig.value = await apiFetch('/api/admin/config')
     loadError.value = ''
   } catch (error) {
+    remoteConfig.value = null
     loadError.value = error.message || '平台配置读取失败'
   }
 }
@@ -33,7 +35,7 @@ onMounted(loadConfig)
 const configs = computed(() => {
   const taxonomy = remoteConfig.value?.taxonomy
   if (!taxonomy) {
-    return configSeeds.map((c) => ({ ...c, meta: configMeta(c.state), demo: true }))
+    return []
   }
   return [
     ...(taxonomy.categories || []).map((c) => ({
@@ -170,10 +172,11 @@ async function confirm({ reason }) {
     </div>
     <div v-if="loadError" class="page-callout">
       <AppIcon name="i-info" />
-      <div>平台配置读取失败：{{ loadError }}。当前展示的是内置示例配置，无法写入数据库。</div>
+      <div>平台配置读取失败：{{ loadError }}。<button class="mini-btn" @click="loadConfig">重试</button></div>
     </div>
 
-    <div class="page-stats">
+    <p v-if="!localMode">试点期间仅供查阅，批量迁移暂未开放。</p>
+    <div v-if="remoteConfig && !loadError" class="page-stats">
       <div v-for="s in stats" :key="s.label" class="page-stat">
         <span>{{ s.label }}</span>
         <strong>{{ s.value }}</strong>
@@ -192,7 +195,7 @@ async function confirm({ reason }) {
           <span v-if="c.migration" class="admin-item-chip amber">迁移：{{ c.migration }}</span>
         </div>
 
-        <div class="page-actions mt-12">
+        <div v-if="localMode" class="page-actions mt-12">
           <button
             v-if="c.state !== 'disabled'"
             class="mini-btn"

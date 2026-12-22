@@ -4,8 +4,8 @@
 
 关键设计：
 - `POST /api/moderation/check` —— 创建案件并执行审核分析，
-  返回 **Agent 建议**，**不直接改内容状态**；
-- 状态变更只能走 `/review`（人工复核）或后续的管理员接口。
+  领域服务按决策表推进内容状态；
+- 人工复核走 `/review`，并与自动审核共同校验内容版本。
 """
 
 from __future__ import annotations
@@ -245,45 +245,47 @@ def list_my_cases(ctx: RequiredUser, db: DbSession) -> dict[str, Any]:
 
 @router.post("/check", response_model=AgentEnvelope)
 def check(payload: CheckRequest, ctx: RequiredUser, db: DbSession) -> AgentEnvelope:
-    """创建审核案件并执行分析。
-
-    返回的是 **Agent 建议**，不是最终处置结果。
-    内容状态要等人工复核后才变（设计书 §5.7）。
-
-    ## 三道收口
-
-    1. **必须登录**（`RequiredUser`）—— 早前用的是 `CurrentUser`，
-       访客就能提交审核、触发真实模型调用并往库里灌案件。
-    2. **提交人 = 当前登录用户** —— 不接受客户端指定的 submitter_id。
-    3. **content_id 必须归属当前用户** —— 否则学生可以拿别人的私有资源 ID
-       配一段伪造快照送审，教师一点「通过」，
-       服务端就会把**受害者从未提交过的内容**置为 published。
-    """
-    # 被限制发布的用户不能提交审核
+    """锁定当前版本，复用同版案件；审核内容只取自数据库。"""
     from app.services.permission_service import assert_can_publish
 
     assert_can_publish(db, ctx)
+    resource = db.get(Resource, payload.content_id, with_for_update=True, populate_existing=True)
+    if resource is None:
+        raise HTTPException(status_code=404, detail="被审内容不存在")
+    if not ctx.is_admin and resource.author_id != ctx.user_id:
+        raise HTTPException(status_code=403, detail="只能提交自己创建的内容进行审核。")
+    if resource.resource_type != payload.content_type or resource.version != payload.content_version:
+        raise HTTPException(status_code=409, detail="内容类型或版本已变化，请刷新后重试。")
+    if resource.resource_type == "official_notice":
+        raise HTTPException(status_code=409, detail="校级通知当前仅开放草稿。")
 
-    # ── content_id 归属校验 ──
-    # 只有管理员可以审任意内容（管理员本来就有全站处置权）。
-    if not ctx.is_admin:
-        resource = db.get(Resource, payload.content_id)
-        if resource is None:
-            raise HTTPException(status_code=404, detail="被审内容不存在")
-        if resource.author_id != ctx.user_id:
-            raise HTTPException(
-                status_code=403,
-                detail="只能提交自己创建的内容进行审核。",
-            )
-
+    # 同一资源行锁串行化建案；当前读避免 MySQL 一致性快照读不到并发提交。
+    previous = db.scalar(select(ModerationCase).where(
+        ModerationCase.content_type == resource.resource_type,
+        ModerationCase.content_id == resource.id,
+        ModerationCase.content_version == resource.version,
+    ).order_by(ModerationCase.created_at.desc()).limit(1).with_for_update())
+    if previous:
+        return envelope(agent=AGENT_KEY, status={
+            "approved": "success", "rejected": "failed", "returned_to_author": "failed",
+        }.get(previous.status, "pending_review"), data={
+            "case_id": previous.id, "case_status": previous.status,
+            "decision": {"approved": "ALLOW", "rejected": "REJECT"}.get(previous.status, "REVIEW"),
+            "reused": True,
+        })
+    if resource.status != "draft" and not (ctx.is_admin and resource.status == "published"):
+        raise HTTPException(status_code=409, detail="仅可提交当前草稿。")
+    snapshot = svc.resource_snapshot(resource)
+    if resource.resource_type == "platform_note":
+        # 认证查询可能已经建立一致性快照；正文也要做当前读，不能混用新版本号与旧正文。
+        from app.models.resources import ResourceNote
+        note = db.get(ResourceNote, resource.id, with_for_update=True, populate_existing=True)
+        if note is not None:
+            snapshot["body"] = note.body
+    resource.content_hash = svc.content_hash(json.dumps(snapshot, ensure_ascii=False, sort_keys=True))
     case = svc.create_case(
-        db,
-        content_type=payload.content_type,
-        content_id=payload.content_id,
-        content_version=payload.content_version,
-        snapshot=payload.snapshot,
-        # 提交人一律取服务端解析出的登录用户，不接受客户端指定
-        submitter_id=ctx.user_id,
+        db, content_type=resource.resource_type, content_id=resource.id,
+        content_version=resource.version, snapshot=snapshot, submitter_id=ctx.user_id,
     )
 
     # 语义分析器接入真实模型（设计书 §5.6）。
@@ -294,7 +296,7 @@ def check(payload: CheckRequest, ctx: RequiredUser, db: DbSession) -> AgentEnvel
     decision = svc.analyze_case(db, case, llm_analyzer=llm_analyzer)
 
     warnings: list[str] = []
-    if decision.produced_by == "rule_engine":
+    if decision.produced_by == "rule_engine" and decision.decision == "REVIEW":
         warnings.append(
             "语义分析服务当前不可用，已按安全策略暂缓发布，不默认放行。"
         )
@@ -344,13 +346,9 @@ def get_case(case_id: str, ctx: RequiredUser, db: DbSession) -> dict[str, Any]:
     case = db.get(ModerationCase, case_id)
     if case is None:
         raise HTTPException(status_code=404, detail="审核案件不存在")
-    if not (ctx.is_admin or case.submitter_id == ctx.user_id):
-        raise HTTPException(status_code=403, detail="无权查看该案件")
-
-    # 教师读案件详情也要过授权范围 ——
-    # 写路径（review）校验了范围，读路径早前只看「是不是教师」，
-    # 于是范围外的案件（甚至越权案件）能被直接按 ID 读到完整快照。
-    if ctx.is_teacher and not ctx.is_admin:
+    if not ctx.is_admin and case.submitter_id != ctx.user_id:
+        if not ctx.is_teacher or not ctx.has_capability("reviewer"):
+            raise HTTPException(status_code=403, detail="无权查看该案件")
         try:
             svc.assert_reviewer_scope(db, case, ctx.user_id or "")
         except PermissionDenied as exc:
@@ -394,9 +392,11 @@ def review(
     **这是唯一能改变内容状态的入口**（设计书 §5.9）。
     教师的动作会被限制在 §5.12 的 5 种之内，且校验授权范围。
     """
-    case = db.get(ModerationCase, case_id, with_for_update=True)
+    case = db.get(ModerationCase, case_id)
     if case is None:
         raise HTTPException(status_code=404, detail="审核案件不存在")
+    svc.lock_review_target(db, case)
+    db.refresh(case, with_for_update=True)
     if case.status == "appealed":
         raise HTTPException(status_code=409, detail="申诉尚未裁决，请先完成申诉复核。")
 

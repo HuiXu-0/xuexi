@@ -4,10 +4,7 @@
  * 设计书 §16「前端与后端的衔接」：前端从「自带静态数据」改为「调后端接口」，
  * 这一层负责把 HTTP 细节收拢，业务代码只关心数据。
  *
- * ## 后端地址
- * 站点部署在 GitHub Pages（静态），后端跑在本机 8000 端口，
- * 所以地址来自环境变量 `VITE_API_BASE`，默认 `http://127.0.0.1:8000`。
- * 换部署环境时改 `.env` 即可，不用动代码。
+ * 只有 Vite 开发服务默认连接本机 API。静态预览未配置后端时不发送凭据。
  *
  * ## 登录态怎么来
  * 用户用**真实账号**登录或注册，后端返回 JWT 与真实身份（角色码 + 能力位）。
@@ -24,7 +21,7 @@
 import { authStore, applyBackendIdentity, signIn, signOut } from '../stores/auth.js'
 
 export const API_BASE =
-  (import.meta.env.VITE_API_BASE || 'http://127.0.0.1:8000').replace(/\/$/, '')
+  (import.meta.env.VITE_API_BASE?.trim() || (import.meta.env.DEV ? 'http://127.0.0.1:8000' : '')).replace(/\/$/, '')
 
 /** 后端不可达时的提示（不抛异常，让调用方决定降级） */
 export class ApiError extends Error {
@@ -58,6 +55,10 @@ async function readJson(res) {
  * 早前只读 data.error，detail 全丢 —— 用户只看到「请求失败（422）」，
  * 连「计划阶段为空」这种确定性校验结果都看不到。
  */
+function requireBackend() {
+  if (!API_BASE) throw new ApiError('当前是静态预览，未连接平台服务。')
+}
+
 function toApiError(data, status) {
   const err = data?.error || {}
   const detail = data?.detail
@@ -103,6 +104,7 @@ export async function ensureToken() {
  * @returns {Promise<object>} 后端返回的身份（access_token / role_codes / capabilities）
  */
 export async function loginAccount(account, password) {
+  requireBackend()
   const res = await fetch(`${API_BASE}/api/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -124,6 +126,7 @@ export async function loginAccount(account, password) {
  * @returns {Promise<object>} 后端返回的身份（注册成功即已登录）
  */
 export async function registerAccount(payload) {
+  requireBackend()
   const res = await fetch(`${API_BASE}/api/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -155,6 +158,7 @@ export function resetToken() {
  * @param {object} options { method, body, auth, timeout }
  */
 export async function apiFetch(path, options = {}) {
+  requireBackend()
   const { method = 'GET', body = null, auth = true, timeout = 30000 } = options
 
   const headers = { Accept: 'application/json' }
@@ -215,6 +219,7 @@ export async function agentRequest(agentKey, payload = {}) {
 
 /** 后端是否可用（管理端「模型服务」页用它显示连接状态） */
 export async function pingBackend() {
+  if (!API_BASE) return { ok: false, message: '静态预览未配置后端' }
   try {
     const res = await fetch(`${API_BASE}/api/health`)
     if (!res.ok) return { ok: false, message: `后端返回 ${res.status}` }

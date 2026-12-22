@@ -29,6 +29,20 @@ class Settings(BaseSettings):
 
     # ── 应用 ──
     app_env: str = "development"
+    # 仅配置线下核验后已开通的内部 ID；不能用用户自行填写的邮箱充当身份凭证。
+    campus_user_ids: str = ""
+
+    @property
+    def local_mode(self) -> bool:
+        return self.app_env in {"development", "test"}
+
+    def campus_access(self, user_id: str, email: str | None) -> bool:
+        if self.local_mode:
+            return True
+        if user_id in {"u_student", "u_teacher", "u_admin"} or (email or "").lower().endswith("@campus.test"):
+            return False
+        return user_id in {value.strip() for value in self.campus_user_ids.split(",") if value.strip()}
+
     debug: bool = True
 
     # ── 数据库 ──
@@ -103,7 +117,7 @@ def get_settings() -> Settings:
 
     # 安全兜底：生产环境不允许用默认密钥。
     # 早前 .env 路径算错导致 SECRET_KEY 一直用默认值，这里补一道显式检查。
-    if settings.app_env == "production" and settings.secret_key == "dev-only-change-me":
+    if not settings.local_mode and settings.secret_key == "dev-only-change-me":
         raise RuntimeError(
             "生产环境必须配置 SECRET_KEY（写在 backend/.env），"
             "生成方式：python -c \"import secrets;print(secrets.token_urlsafe(48))\""

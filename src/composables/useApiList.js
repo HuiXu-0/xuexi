@@ -27,23 +27,27 @@ export function useApiList(path, { limit = 100, fallback = [] } = {}) {
   /** 后端可达但没有内容（与「后端不可达」是两回事） */
   const empty = ref(false)
 
+  let revision = 0
   async function load() {
+    const request = ++revision
     loading.value = true
     error.value = ''
     try {
       const sep = path.includes('?') ? '&' : '?'
       const data = await apiFetch(`${path}${sep}limit=${limit}`)
+      if (request !== revision) return
       const list = Array.isArray(data?.items) ? data.items : []
       items.value = list
       total.value = Number.isFinite(data?.total) ? data.total : list.length
       empty.value = list.length === 0
     } catch (err) {
+      if (request !== revision) return
       error.value = err?.message || '内容加载失败'
       items.value = []
       total.value = 0
       empty.value = false
     } finally {
-      loading.value = false
+      if (request === revision) loading.value = false
     }
   }
 

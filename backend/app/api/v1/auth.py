@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.api.deps import DbSession, RequiredUser
 from app.models.users import User, UserRole
 from app.services import registration_service as reg
@@ -131,6 +132,8 @@ def login(payload: LoginRequest, db: DbSession) -> LoginResponse:
         )
 
     user = matched[0]
+    if not get_settings().campus_access(user.id, user.email):
+        raise HTTPException(status_code=403, detail="此账号尚未获准参与校园试点。")
     if user.status != "active":
         raise HTTPException(status_code=403, detail="该账号已被停用")
 
@@ -146,6 +149,8 @@ def register(payload: RegisterRequest, db: DbSession) -> RegisterResponse:
     - 密码强度不足 / 邮箱格式不对 → 422（带可读理由）
     - 成功后直接返回 token，用户不必再登录一次
     """
+    if not get_settings().local_mode:
+        raise HTTPException(status_code=403, detail="暂不开放自行注册，请联系管理员核验身份并开通账号。")
     if not payload.agreement:
         raise HTTPException(status_code=422, detail="请先确认已阅读内容规则与隐私说明。")
 

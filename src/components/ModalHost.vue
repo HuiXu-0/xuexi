@@ -23,7 +23,14 @@ const feedbackConfig = computed(() => feedbackSchemas[modal.createKind] || null)
 const createKind = computed(() => modal.createKind)
 const submitting = ref(false)
 const submitError = ref('')
-watch(() => modal.schema, () => { submitError.value = '' })
+// 提交状态变化会触发重新渲染；不能把输入框重置回 schema 的初始值。
+const inputValues = ref({})
+watch(() => modal.schema, schema => {
+  submitError.value = ''
+  inputValues.value = Object.fromEntries((schema?.fields || []).map(field => [
+    field.name, field.value ?? field.default ?? field.options?.[0]?.[0] ?? '',
+  ]))
+}, { immediate: true })
 
 function fieldId(index) {
   return modal.isCreate ? `createField${index}` : `mfield${index}`
@@ -56,6 +63,7 @@ async function onFormSubmit(event) {
     return
   }
   const values = Object.fromEntries(new FormData(form).entries())
+  if (createKind.value === 'note') values.draftOnly = event.submitter?.value === 'draft'
   values.title = (values.title || '').trim()
   submitError.value = ''
   if ('reasonText' in values) {
@@ -107,13 +115,16 @@ async function onFormSubmit(event) {
       <div class="modal-body">
         <!-- 详情 -->
         <template v-if="modal.kind === 'detail'">
-          <p>{{ modal.body }}</p>
+          <p style="white-space: pre-wrap; overflow-wrap: anywhere">{{ modal.body }}</p>
+          <a v-if="modal.url" class="text-link" :href="modal.url" target="_blank" rel="noopener noreferrer">
+            打开原始资源（站外）
+          </a>
           <div class="modal-info">
             <div v-for="f in modal.fields" :key="f[0]" class="info-cell">
               <span>{{ f[0] }}</span><strong>{{ f[1] }}</strong>
             </div>
           </div>
-          <div class="form-help">{{ modal.note || '演示说明：此预览不连接真实平台数据，也不会实际提交或发布内容。' }}</div>
+          <div v-if="modal.note" class="form-help">{{ modal.note }}</div>
           <div class="modal-actions">
             <button class="outline-btn" @click="closeModal">关闭详情</button>
           </div>
@@ -154,6 +165,7 @@ async function onFormSubmit(event) {
                 v-if="field.type === 'textarea'"
                 :id="fieldId(i)"
                 :name="field.name"
+                v-model="inputValues[field.name]"
                 :placeholder="field.placeholder"
                 :required="field.required"
               ></textarea>
@@ -162,6 +174,7 @@ async function onFormSubmit(event) {
                 v-else-if="field.type === 'select'"
                 :id="fieldId(i)"
                 :name="field.name"
+                v-model="inputValues[field.name]"
                 class="page-select select-full"
               >
                 <option v-for="opt in field.options" :key="opt[0]" :value="opt[0]">{{ opt[1] }}</option>
@@ -171,8 +184,8 @@ async function onFormSubmit(event) {
                 v-else
                 :id="fieldId(i)"
                 :name="field.name"
-                :type="field.type === 'url' ? 'url' : 'text'"
-                :value="field.value"
+                v-model="inputValues[field.name]"
+                :type="field.type === 'url' ? 'url' : field.type === 'hidden' ? 'hidden' : 'text'"
                 :readonly="field.readonly"
                 :placeholder="field.placeholder"
                 :required="field.required"
@@ -190,6 +203,9 @@ async function onFormSubmit(event) {
             <p v-if="submitError" role="alert" class="auth-error">{{ submitError }}</p>
             <div class="modal-actions">
               <button type="button" class="outline-btn" @click="closeModal">取消</button>
+              <button v-if="createKind === 'note'" type="submit" value="draft" class="outline-btn" :disabled="submitting">
+                仅保存草稿
+              </button>
               <button type="submit" class="solid-btn" :disabled="submitting">
                 {{ submitting ? '提交中…' : modal.isCreate ? modal.schema?.submit : feedbackConfig?.submit }}
                 <AppIcon name="i-send" />

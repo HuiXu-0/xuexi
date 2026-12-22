@@ -3,21 +3,11 @@ import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import HeroCanvas from '../components/HeroCanvas.vue'
-import {
-  homeCompetitions,
-  homeDiscover,
-  homeActivities,
-  discoverFilters,
-  heroSuggestions,
-  siteNotices,
-  noticeStates,
-  typeLabels,
-} from '../data/content.js'
-import { visibilityMeta, stateMeta } from '../data/dict.js'
+import { discoverFilters, heroSuggestions } from '../data/content.js'
+import { useApiList } from '../composables/useApiList.js'
 import { useSearch, runSearch, clearSearch } from '../composables/useSearch.js'
-import { openCustomDetail } from '../composables/useModal.js'
 import { showToast } from '../composables/useToast.js'
-import { apiFetch } from '../services/api.js'
+import { readResource } from '../services/resourceActions.js'
 import { AGENT_KEYS, agentRuntime } from '../services/agentRuntime.js'
 
 const router = useRouter()
@@ -25,22 +15,7 @@ const search = useSearch()
 
 const query = ref('')
 const discoverFilter = ref('all')
-const noticeIndex = ref(0)
 const searchWrapRef = ref(null)
-
-/**
- * 主要展示区的通知。
- * 设计书 §5.1.2 A：已过有效期的通知应自动退出主要展示区域（仍可在历史公告查看）；
- * 置顶和重要标记仅由具备权限的人员设置 —— 排序时置顶优先。
- */
-const visibleNotices = computed(() =>
-  siteNotices
-    .filter((n) => n.state !== 'expired')
-    .slice()
-    .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0))
-)
-
-const currentNotice = computed(() => visibleNotices.value[noticeIndex.value] || visibleNotices.value[0])
 
 /** 搜索 Agent 的调用状态（供结果浮层显示） */
 const agentState = computed(() => agentRuntime[AGENT_KEYS.search])
@@ -48,18 +23,13 @@ const agentState = computed(() => agentRuntime[AGENT_KEYS.search])
 /** 无结果时的调整建议 */
 const emptySuggestions = computed(() => search.suggestions || [])
 
-/* 公告自动轮播：桌面端手动点击圆点切换，移动端自动轮播 */
-let noticeTimer = 0
-
+const { items, loading, error, load } = useApiList('/api/resources?scope=published', { limit: 60 })
 onMounted(() => {
-  noticeTimer = setInterval(() => {
-    noticeIndex.value = (noticeIndex.value + 1) % visibleNotices.value.length
-  }, 6000)
+  load()
   document.addEventListener('click', onOutsideSearch)
 })
-
 onBeforeUnmount(() => {
-  clearInterval(noticeTimer)
+  clearSearch()
   document.removeEventListener('click', onOutsideSearch)
 })
 
@@ -72,11 +42,20 @@ function onOutsideSearch(e) {
   }
 }
 
-const filteredDiscover = computed(() =>
-  discoverFilter.value === 'all'
-    ? homeDiscover
-    : homeDiscover.filter((d) => d.filterType === discoverFilter.value)
-)
+const types = { platform_note: 'note', project_case: 'case', external_resource: 'resource' }
+const icons = { note: 'i-file', case: 'i-circuit', resource: 'i-lightbulb' }
+const filteredDiscover = computed(() => items.value
+  .filter(item => types[item.resource_type] && (discoverFilter.value === 'all' || types[item.resource_type] === discoverFilter.value))
+  .slice(0, 6).map(item => {
+    const kind = types[item.resource_type]
+    const author = item.source_note || item.author_id || '来源待补充'
+    return {
+      id: item.resource_id, title: item.title, desc: item.summary,
+      tags: item.tags || [], coverClass: `cover-${kind}`, coverIcon: icons[kind],
+      coverLabel: discoverFilters.find(f => f.value === kind)?.label,
+      authorName: author, authorAvatar: author.slice(0, 1),
+    }
+  }))
 
 async function submitSearch(options = {}) {
   const q = query.value.trim()
@@ -115,38 +94,9 @@ function clearOnEscape(e) {
 async function openResult(result, ev) {
   if (!result?.resourceId) {
     router.push({ name: result.route })
-    showToast('已打开对应模块；当前条目为本地演示数据。')
     return
   }
-  try {
-    const card = await apiFetch(`/api/resources/${encodeURIComponent(result.resourceId)}`)
-    const fields = [
-      ['内容类型', typeLabels[result.type] || card.resource_type],
-      ['发布状态', stateMeta(card.status).label],
-      ['可见范围', visibilityMeta(card.visibility).label],
-      ['使用许可', card.license_code || '未标注'],
-      ['作者 / 来源', card.source_note || (card.author_id ? `作者 ${card.author_id}` : '平台整理')],
-      ['更新时间', (card.updated_at || '').slice(0, 10) || '近期更新'],
-      ['相关标签', (card.tags || []).join('、') || '无'],
-    ]
-    if (card.url) fields.push(['外部链接', card.url])
-    if (card.organizer) fields.push(['主办方', card.organizer])
-    if (card.date_certainty) fields.push(['日期状态', card.date_certainty])
-
-    openCustomDetail(
-      {
-        title: card.title || result.heading,
-        subtitle: `${typeLabels[result.type] || '学习资源'} · ${visibilityMeta(card.visibility).label}`,
-        body: card.body || card.summary || result.desc || '暂无更多正文描述。',
-        fields,
-        note: `内容来自平台后端真实资源（${card.resource_id}），已通过服务端可见性校验。`,
-      },
-      ev
-    )
-  } catch (err) {
-    showToast(err?.message || '无法读取资源详情，已跳转到对应模块。')
-    router.push({ name: result.route })
-  }
+  await readResource(result.resourceId, ev)
 }
 
 function discoverAll() {
@@ -157,41 +107,6 @@ function discoverAll() {
 
 <template>
   <div>
-    <!-- 官方通知：多条公告轮播，含发布方/发布时间/有效期/重要程度与状态 -->
-    <section class="notice-strip" aria-label="官方通知">
-      <div class="notice-label"><AppIcon name="i-bellring" />官方通知</div>
-      <div class="notice-text">
-        <span class="tiny-status">{{ currentNotice.tag }}</span>
-        <strong>{{ currentNotice.title }}</strong>
-        <span class="notice-note">{{ currentNotice.note }}</span>
-      </div>
-      <div class="notice-meta">
-        <span class="notice-meta-item"><AppIcon name="i-users" />{{ currentNotice.issuer }}</span>
-        <span class="notice-meta-item"><AppIcon name="i-calendar" />{{ currentNotice.publishedAt }}</span>
-        <span class="notice-meta-item"><AppIcon name="i-clock" />有效期至 {{ currentNotice.validUntil }}</span>
-        <span class="notice-importance" :class="currentNotice.importance === '重要' ? 'high' : ''">
-          {{ currentNotice.importance }}
-        </span>
-        <span v-if="currentNotice.state !== 'active'" class="notice-state" :class="currentNotice.state">
-          {{ noticeStates[currentNotice.state]?.label }}
-        </span>
-      </div>
-      <div class="notice-controls">
-        <button
-          v-for="n in visibleNotices"
-          :key="n.id"
-          class="notice-dot"
-          :class="{ active: n.id === currentNotice.id }"
-          :aria-label="`查看公告：${n.title}`"
-          @click="noticeIndex = visibleNotices.findIndex((x) => x.id === n.id)"
-        ></button>
-      </div>
-      <button class="text-link" data-item="notice-1">
-        查看通知 <AppIcon name="i-arrow" />
-      </button>
-    </section>
-
-    <!-- Hero -->
     <section class="hero" aria-labelledby="heroTitle">
       <HeroCanvas />
       <span class="dot-orbit d1" aria-hidden="true"></span>
@@ -230,7 +145,7 @@ function discoverAll() {
             <div v-if="search.active" class="search-dropdown" aria-live="polite">
               <div class="search-dropdown-head">
                 <strong>{{ search.title }}</strong>
-                <span>{{ search.count }} {{ search.source === 'remote' ? '条平台匹配' : '条演示匹配' }}</span>
+                <span v-if="!search.error && !search.loading">{{ search.count }} 条平台匹配</span>
               </div>
 
               <!--
@@ -243,7 +158,7 @@ function discoverAll() {
                 <span v-else-if="search.source === 'remote'">
                   结果来自平台真实条目（按内容类型组织）
                 </span>
-                <span v-else>后端暂不可用，当前为本地关键词检索结果</span>
+                <span v-else>{{ search.error }}</span>
               </div>
 
               <!-- 深度搜索：让模型参与意图理解（更准，但要等模型） -->
@@ -292,11 +207,12 @@ function discoverAll() {
               </div>
 
               <!-- 设计书 §8.2.4：无结果时给调整建议，不编造结果 -->
-              <div v-else class="search-dropdown-empty">
+              <button v-else-if="search.error" class="mini-btn" @click="submitSearch()">重新搜索</button>
+              <div v-else-if="!search.loading" class="search-dropdown-empty">
                 <AppIcon name="i-info" />
                 <div class="search-empty-body">
                   <strong>没有找到匹配的内容</strong>
-                  <p>{{ search.source === 'remote' ? '当前权限范围内没有匹配条目。可以尝试：' : '当前演示内容中没有匹配条目。可以尝试：' }}</p>
+                  <p>当前权限范围内没有匹配条目，请尝试其他关键词。</p>
                   <div class="search-empty-actions">
                     <button
                       v-for="s in emptySuggestions"
@@ -325,9 +241,6 @@ function discoverAll() {
             <button type="button" data-route="planner">制定学习计划</button>
           </div>
 
-          <div class="demo-note">
-            <AppIcon name="i-info" />{{ search.active && search.source === 'remote' ? '下方精选卡片为预览布局；搜索结果来自平台后端真实数据库。' : '下方卡片为预览布局；搜索优先连接平台后端真实数据（不可用时退回本地索引）。' }}
-          </div>
         </div>
 
         <div class="hero-art" aria-hidden="true">
@@ -351,43 +264,6 @@ function discoverAll() {
             <span>个人成长<small>方向 · 规划 · 展示</small></span>
           </div>
         </div>
-      </div>
-    </section>
-
-    <!-- 近期竞赛与活动 -->
-    <section class="section" id="competitions">
-      <div class="section-head">
-        <div class="section-title-wrap">
-          <div class="section-kicker">UPCOMING &amp; OPPORTUNITIES</div>
-          <h2>近期竞赛与活动</h2>
-          <div class="section-sub">关注时间节点，也关注每场赛事对应的能力与实践方向。</div>
-        </div>
-        <button class="text-link" data-route="competitions">
-          查看竞赛资源 <AppIcon name="i-arrow" />
-        </button>
-      </div>
-
-      <div class="competition-grid">
-        <article v-for="c in homeCompetitions" :key="c.id" class="competition-card">
-          <div class="card-top">
-            <span class="category-pill"><AppIcon :name="c.icon" />{{ c.category }}</span>
-            <span class="status">{{ c.status }}</span>
-          </div>
-          <h3>{{ c.title }}</h3>
-          <p class="card-desc">{{ c.desc }}</p>
-          <div class="meta-row">
-            <span v-for="m in c.metas" :key="m[1]" class="meta-item">
-              <AppIcon :name="m[0]" />{{ m[1] }}
-            </span>
-          </div>
-          <div class="card-divider"></div>
-          <div class="card-foot">
-            <span class="source-note">{{ c.sourceNote }}</span>
-            <button class="open-card" :data-item="c.id">
-              了解详情 <AppIcon name="i-arrow" />
-            </button>
-          </div>
-        </article>
       </div>
     </section>
 
@@ -424,10 +300,6 @@ function discoverAll() {
             <div class="cover-illustration"></div>
           </div>
           <div class="discover-body">
-            <div class="type-row">
-              <span class="type-label">{{ d.typeLabel }}</span>
-              <span class="demo-label">{{ d.demoLabel }}</span>
-            </div>
             <h3>{{ d.title }}</h3>
             <p class="card-desc">{{ d.desc }}</p>
             <div class="tag-row">
@@ -438,15 +310,17 @@ function discoverAll() {
                 <span class="author-avatar">{{ d.authorAvatar }}</span>
                 <span>{{ d.authorName }}</span>
               </div>
-              <button class="open-card" :data-item="d.id">
-                {{ d.ctaLabel }} <AppIcon name="i-arrow" />
+              <button class="open-card" @click="readResource(d.id, $event)">
+                查看详情 <AppIcon name="i-arrow" />
               </button>
             </div>
           </div>
         </article>
 
-        <div v-if="!filteredDiscover.length" class="no-results">
-          该分类暂时没有演示条目。正式平台可在这里展示真实内容或引导用户提交资源。
+        <p v-if="loading" role="status">正在读取学习资料…</p>
+        <p v-else-if="error" role="alert">{{ error }} <button class="mini-btn" @click="load">重试</button></p>
+        <div v-else-if="!filteredDiscover.length" class="no-results">
+          暂时没有可查看的资料。
         </div>
       </div>
     </section>
@@ -454,59 +328,11 @@ function discoverAll() {
     <!-- 学习小组动态 -->
     <section class="section" id="groups">
       <div class="section-head">
-        <div class="section-title-wrap">
-          <div class="section-kicker">LEARN TOGETHER</div>
-          <h2>学习小组动态</h2>
-          <div class="section-sub">找到同行者，让讨论、问题和经验成为可以持续积累的内容。</div>
-        </div>
-        <button class="text-link" data-route="forum">
-          发现学习小组 <AppIcon name="i-arrow" />
-        </button>
-      </div>
-
-      <div class="groups-layout">
-        <article class="group-feature">
-          <div class="group-art"><svg><use href="#i-circuit" /></svg></div>
-          <div class="group-content">
-            <div class="type-row">
-              <span class="category-pill">公开学习小组</span>
-              <span class="demo-label">演示内容</span>
-            </div>
-            <h3>嵌入式实践学习小组</h3>
-            <p>从基础电路、开发板入门到小型原型项目，围绕阶段目标分享资源与实践经验。</p>
-            <div class="group-stats">
-              <span><AppIcon name="i-users" />成员数待接入</span>
-              <span><AppIcon name="i-message" />讨论内容示例</span>
-            </div>
-            <div class="mt-15">
-              <button class="open-card" data-item="group-1">
-                了解小组 <AppIcon name="i-arrow" />
-              </button>
-            </div>
-          </div>
-        </article>
-
-        <aside class="group-side">
-          <div class="side-title">
-            <h3>近期讨论</h3>
-            <span class="demo-label">示例动态</span>
-          </div>
-          <div v-for="a in homeActivities" :key="a.title" class="activity-item">
-            <span class="activity-icon" :style="a.style"><AppIcon :name="a.icon" /></span>
-            <div class="activity-text">
-              <strong>{{ a.title }}</strong>
-              <span>{{ a.meta }}</span>
-              <span class="activity-tag">{{ a.tag }}</span>
-            </div>
-          </div>
-          <button class="text-link mt-10" data-route="forum">
-            进入学习论坛 <AppIcon name="i-arrow" />
-          </button>
-        </aside>
+        <div class="section-title-wrap"><h2>学习小组</h2><div class="section-sub">查看加入进度、组规和最新公告。</div></div>
+        <button class="text-link" data-route="forum">进入学习论坛 <AppIcon name="i-arrow" /></button>
       </div>
     </section>
 
-    <!-- 反馈条 -->
     <section class="feedback-band">
       <div class="feedback-copy">
         <div class="feedback-symbol">

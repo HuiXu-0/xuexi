@@ -853,6 +853,9 @@ def _parse_date(value: str | None) -> datetime | None:
 
 
 def main() -> None:
+    from app.core.config import get_settings
+    if not get_settings().local_mode:
+        raise RuntimeError("预发布和生产环境禁止导入演示数据。")
     print("开始迁移…")
     db = SessionLocal()
     try:

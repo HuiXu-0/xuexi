@@ -65,6 +65,7 @@ def _seed_teacher_data(db) -> None:
     db.add(
         ForumJoinRequest(
             id="JR-TEST",
+            applicant_id="u_student",
             group_id="TG-TEST",
             applicant_name="李同学",
             reason="想跟着做项目",
@@ -91,6 +92,7 @@ def _seed_teacher_data(db) -> None:
     db.add(
         TeacherQuestion(
             id="Q-TEST",
+            group_id="TG-TEST",
             kind="小组提问",
             title="串口偶发丢帧怎么办",
             body="波特率 115200 时丢包",
@@ -323,6 +325,7 @@ def test_remind_authorization_writes_audit_but_does_not_confirm(client, db, seed
     db.add(
         ResourceCaseAuthorization(
             id="CA-TEST",
+            requested_by="u_teacher",
             case_id="res_case_probe",
             case_title="测试案例",
             student_id="u_student",

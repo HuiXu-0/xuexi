@@ -220,3 +220,11 @@ $env:RUN_BROWSER = '1'
 3. **未接入 LangChain / LangGraph**
    三个 Agent 已有真实模型调用与领域服务流程，当前采用直接 HTTP 调用、
    规则处理和服务端校验；多阶段 LangGraph 编排仍是后续架构工作。
+
+## 6. V1.0 试点环境边界（M13）
+
+- `APP_ENV=development` 和 `APP_ENV=test` 才允许自行注册及本地样例。测试只允许 `campus_platform_test`；不要将测试会话连接到其他数据库。演示数据导入脚本不得在试点环境运行。
+- 预发布显式配置 `APP_ENV=staging`，正式环境 `APP_ENV=production`。配置独立的 `DATABASE_URL`、非默认 `SECRET_KEY`、`DEBUG=false` 和允许的网页来源。不要从开发库复制账号和内容。用空白名单启动，先由试点负责人线下核验，再由受信人员开通账号，将**不可自行声明的内部用户 ID** 写入 `CAMPUS_USER_IDS`，多个 ID 用英文逗号分隔，管理员也不例外。名单、口令、人员身份资料不入 Git。没有名单则无人可登录，三种种子 ID 和 `@campus.test` 邮箱即使在名单中也无效。
+- 配置在进程内缓存，变更名单后需重启全部工作进程并复测；已有令牌也会重新校验资格。紧急撤销时先停用账号，再移出名单。这里不提供自助邀请、找回密码或学校统一认证；首次开户及恢复流程由 M16 验收后才可交给真实用户。
+- 现有库升级前先备份并演练。`resource_case_authorizations.requested_by` 新增可空列；历史无发起人记录不分配给任何教师。对比 `forum_groups.member_count` 和成员表逐组核查；只有确证身份、确认未退组后才可人工修复，不能从姓名或历史批准推测现有成员。升级不得运行演示迁移脚本。回退时保留新列及审计记录，停止相关写入后核对版本。
+- 前端默认 `npm run build` 生成静态预览；未设置 `VITE_API_BASE` 时不显示账号密码表单、不请求访问者本机。试点构建设 `VITE_RELEASE_TARGET=pilot` 及独立的 HTTPS `VITE_API_BASE`（不含末尾 `/api`）。这只是构建校验，不证明域名、跨域、数据库或恢复能力已就绪。前端不能搭配 development 后端对外开放。

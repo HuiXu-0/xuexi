@@ -159,6 +159,7 @@ class ResourceCaseAuthorization(Base):
         ForeignKey("resources.id", ondelete="CASCADE"),
         nullable=False,
     )
+    requested_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
     case_title: Mapped[str | None] = mapped_column(String(255), nullable=True)
     student_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     sections: Mapped[str] = mapped_column(Text, nullable=False, default="")

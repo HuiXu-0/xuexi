@@ -4,8 +4,6 @@ import { useRouter } from 'vue-router'
 import AppIcon from '../../components/AppIcon.vue'
 import AgentSlot from '../../components/AgentSlot.vue'
 import { authStore } from '../../stores/auth.js'
-import { teacherStore, setReviewTaskState } from '../../stores/teacher.js'
-import { reviewTasks } from '../../data/teacher.js'
 import {
   reviewActions,
   reviewActionOrder,
@@ -21,7 +19,7 @@ const router = useRouter()
 /** 是否有审核职责 */
 const canReview = computed(() => authStore.role === 'admin' || authStore.canReview)
 
-const source = ref('local') // 'remote' | 'local'
+const queueError = ref('')
 const loading = ref(false)
 const submitting = ref(false)
 const permissionDeniedMsg = ref('')
@@ -60,6 +58,7 @@ function mapRemoteItem(item) {
   const lastHistory = item.history?.[item.history.length - 1]
   return {
     id: item.case_id,
+    version: item.content_version,
     title: item.title || item.content_id,
     author: item.submitter_id || '匿名/未知作者',
     type: ct.label,
@@ -87,23 +86,21 @@ function mapRemoteItem(item) {
 
 async function loadQueue() {
   if (!canReview.value) return
+  closeAction()
+  snapshots.value = {}
   loading.value = true
   permissionDeniedMsg.value = ''
   const endpoint =
     authStore.role === 'admin' ? '/api/moderation/admin/queue' : '/api/moderation/teacher/queue'
   try {
     const data = await apiFetch(endpoint)
-    source.value = 'remote'
+    queueError.value = ''
     remoteScope.value = data.scope || null
     remoteItems.value = (data.items || []).map(mapRemoteItem)
   } catch (err) {
-    if (err?.status === 403) {
-      source.value = 'remote'
-      remoteItems.value = []
-      permissionDeniedMsg.value = err.message || '服务端校验未通过：当前账号未被授予内容审核职责。'
-    } else {
-      source.value = 'local'
-    }
+    remoteItems.value = []
+    if (err?.status === 403) permissionDeniedMsg.value = err.message || '无审核权限。'
+    else queueError.value = err?.message || '审核队列读取失败。'
   } finally {
     loading.value = false
   }
@@ -115,28 +112,25 @@ watch(canReview, (val) => {
 })
 
 /* ---------- 任务列表 ---------- */
-const tasks = computed(() => {
-  if (source.value === 'remote') return remoteItems.value
-  return reviewTasks.map((t) => {
-    const runtime = teacherStore.reviewTaskStates[t.id]
-    const status = runtime?.status || t.status
-    return {
-      ...t,
-      status,
-      isPending: ['pending', 'agentReview', 'needHuman'].includes(status),
-      stateMeta: reviewTaskStates[status] || reviewTaskStates.pending,
-      riskMeta: riskCategories[t.risk] || riskCategories.judgment,
-      history: runtime?.history || t.history,
-      doneAction: runtime?.action,
-      doneReason: runtime?.reason,
-    }
-  })
-})
-
+const tasks = remoteItems
 const pendingTasks = computed(() => tasks.value.filter((t) => t.isPending))
 const doneTasks = computed(() => tasks.value.filter((t) => !t.isPending))
 
 /* ---------- 处置 ---------- */
+const snapshots = ref({})
+async function readSnapshot(task) {
+  try {
+    const data = await apiFetch(`/api/moderation/cases/${encodeURIComponent(task.id)}`)
+    if (data.content_version !== task.version || data.status !== task.rawStatus) {
+      showToast('案件已变化，请刷新队列。')
+      return
+    }
+    snapshots.value[task.id] = data.snapshot
+  } catch (err) {
+    showToast(`送审稿读取失败：${err.message}`)
+  }
+}
+
 const acting = ref(null)
 const reasonText = ref('')
 
@@ -163,29 +157,23 @@ async function submitAction(task, action) {
   }
   const reason = reasonText.value.trim()
 
-  if (source.value === 'remote') {
-    submitting.value = true
-    try {
-      const res = await apiFetch(`/api/moderation/cases/${encodeURIComponent(task.id)}/review`, {
-        method: 'POST',
-        body: { action, reason },
-      })
-      closeAction()
-      showToast(
-        `已${res.action_label || a.label}：${task.title}（案件 ${res.case_status}，内容 ${res.content_status || '未变更'}）。`
-      )
-      await loadQueue()
-    } catch (err) {
-      showToast(err?.message || '审核处置提交失败。')
-    } finally {
-      submitting.value = false
-    }
-    return
+  if (submitting.value) return
+  submitting.value = true
+  try {
+    const res = await apiFetch(`/api/moderation/cases/${encodeURIComponent(task.id)}/review`, {
+      method: 'POST',
+      body: { action, reason },
+    })
+    closeAction()
+    showToast(
+      `已${res.action_label || a.label}：${task.title}（案件 ${res.case_status}，内容 ${res.content_status || '未变更'}）。`
+    )
+    await loadQueue()
+  } catch (err) {
+    showToast(err?.message || '审核处置提交失败。')
+  } finally {
+    submitting.value = false
   }
-
-  setReviewTaskState(task.id, action, reason, authStore.displayName)
-  closeAction()
-  showToast(`已${a.label}：${task.title}（本地演示记录）。`)
 }
 
 const agentNote = computed(() => {
@@ -203,14 +191,13 @@ const agentNote = computed(() => {
         <p>在授权范围内处理待审核内容。每项任务都会说明风险提示与审核理由。</p>
       </div>
       <div class="page-heading-actions">
-        <span class="page-badge" :class="source === 'remote' ? 'green' : 'amber'">
-          {{ source === 'remote' ? '实时后端队列' : '本地演示队列' }}
-        </span>
+        <button class="outline-btn" :disabled="loading" @click="loadQueue">刷新队列</button>
         <button class="outline-btn" @click="router.push({ name: 'teacher' })">返回工作台</button>
       </div>
     </div>
 
-    <div v-if="!canReview || permissionDeniedMsg" class="page-section">
+    <p v-if="queueError" role="alert">读取失败：{{ queueError }}</p>
+    <div v-else-if="!canReview || permissionDeniedMsg" class="page-section">
       <div class="page-panel">
         <div class="permission-gate">
           <span class="permission-gate-icon"><AppIcon name="i-shield" /></span>
@@ -313,7 +300,14 @@ const agentNote = computed(() => {
               <span>{{ t.agentNote }}</span>
             </div>
 
-            <div class="review-actions">
+            <button v-if="!snapshots[t.id]" class="outline-btn" @click="readSnapshot(t)">查看送审稿 v{{ t.version }}</button>
+            <div v-else class="review-snippet" style="white-space: pre-wrap; overflow-wrap: anywhere">
+              <strong>送审版本 v{{ t.version }}</strong>
+              <p>{{ snapshots[t.id].body || snapshots[t.id].summary }}</p>
+              <p v-if="snapshots[t.id].url">链接：{{ snapshots[t.id].url }}</p>
+              <p v-if="snapshots[t.id].source_note">来源：{{ snapshots[t.id].source_note }}</p>
+            </div>
+            <div v-if="snapshots[t.id]" class="review-actions">
               <button
                 v-for="key in reviewActionOrder"
                 :key="key"

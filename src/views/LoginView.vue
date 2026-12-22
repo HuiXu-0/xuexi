@@ -4,11 +4,12 @@ import { useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import { userRoles } from '../data/dict.js'
 import { authStore } from '../stores/auth.js'
-import { loginAccount, registerAccount } from '../services/api.js'
+import { API_BASE, loginAccount, registerAccount } from '../services/api.js'
 import { showToast } from '../composables/useToast.js'
 
 const router = useRouter()
 
+const localMode = import.meta.env.DEV
 const mode = ref('login')
 const isRegister = computed(() => mode.value === 'register')
 
@@ -27,12 +28,12 @@ const selectedRole = ref('student')
 const roleOptions = userRoles
 
 /** 本地体验用的演示账号（种子数据创建，密码统一） */
-const DEMO_ACCOUNTS = {
+const DEMO_ACCOUNTS = import.meta.env.DEV ? {
   student: 'student@campus.test',
   teacher: 'teacher@campus.test',
   admin: 'admin@campus.test',
-}
-const DEMO_PASSWORD = 'campus2026'
+} : {}
+const DEMO_PASSWORD = import.meta.env.DEV ? 'campus2026' : ''
 
 /** 点演示账号卡片：把账号与密码填进表单 */
 function pickDemoAccount(r) {
@@ -106,7 +107,7 @@ const title = computed(() => (isRegister.value ? '创建你的学习账号' : '�
 const subtitle = computed(() =>
   isRegister.value
     ? '填写邮箱与密码即可创建账号。注册后默认为学生身份，教师与平台管理员由管理员授权。'
-    : '使用校园邮箱、学号或用户名继续。'
+    : '使用已开通的邮箱或用户名继续。'
 )
 const submitLabel = computed(() => (isRegister.value ? '创建账号' : '登录并继续'))
 const demoEnterLabel = ref('用演示账号快速体验')
@@ -294,7 +295,7 @@ onMounted(() => {
       remember.value = true
     }
   } catch (_) {}
-  setTimeout(() => identifierRef.value?.focus({ preventScroll: true }), 40)
+  if (document.activeElement === document.body) identifierRef.value?.focus({ preventScroll: true })
 })
 </script>
 
@@ -331,7 +332,7 @@ onMounted(() => {
         <p>{{ subtitle }}</p>
       </div>
 
-      <div class="auth-tabs" role="tablist" aria-label="登录或注册">
+      <div v-if="localMode" class="auth-tabs" role="tablist" aria-label="登录或注册">
         <!-- 滑动指示器：切换时用位移过渡，比直接变色更有方向感 -->
         <span class="auth-tabs-indicator" :class="{ 'on-register': isRegister }" aria-hidden="true"></span>
         <button
@@ -376,7 +377,8 @@ onMounted(() => {
 
         min-height 固定为两模式中较高者，切换时容器高度恒定。
       -->
-      <div class="auth-form-stack">
+      <div v-if="!API_BASE" class="page-callout" role="status">当前为静态预览，未连接平台服务。请勿在预览站提交账号信息。</div>
+      <div v-else class="auth-form-stack">
       <Transition name="swap">
         <form :key="mode" novalidate class="auth-form" @submit.prevent="onSubmit">
         <!--
@@ -386,7 +388,7 @@ onMounted(() => {
           于是点一下「平台管理员」就真的成了管理员。
           现在角色一律由后端解析（设计书 §9.1）；这三张卡片只负责把演示账号填进表单。
         -->
-        <div v-if="!isRegister" class="auth-role">
+        <div v-if="localMode && !isRegister" class="auth-role">
           <div class="auth-role-head">
             <label>演示账号</label>
             <span>点击自动填入账号与密码，用于本地体验</span>
@@ -537,7 +539,7 @@ onMounted(() => {
             :aria-invalid="!!errors.agreement"
             aria-describedby="errAgreement"
           />
-          <span>我已阅读平台的内容规则与隐私说明（演示选项）</span>
+          <span>我已阅读平台的内容规则与隐私说明</span>
         </label>
         <p v-if="errors.agreement" id="errAgreement" class="auth-error">{{ errors.agreement }}</p>
 
@@ -551,7 +553,7 @@ onMounted(() => {
       <div class="auth-divider">或</div>
 
       <button
-        ref="demoEnterRef"
+        v-if="localMode" ref="demoEnterRef"
         class="outline-btn auth-demo-enter"
         type="button"
         @click="enterPlatform"
@@ -559,9 +561,10 @@ onMounted(() => {
         {{ demoEnterLabel }}
       </button>
 
-      <div class="auth-demo-note">
+      <div v-if="API_BASE" class="auth-demo-note">
         <AppIcon name="i-info" />
-        <span>账号为真实账号：注册后默认是学生身份，教师与平台管理员需由管理员在「账号与权限」中授予。演示账号仅用于本地体验。</span>
+        <span v-if="localMode">账号为真实账号：注册后默认是学生身份，教师与平台管理员需由管理员在「账号与权限」中授予。演示账号仅用于本地体验。</span>
+        <span v-else>校园试点仅限已核验身份的账号，请联系管理员开通。</span>
       </div>
 
       <div class="auth-back">

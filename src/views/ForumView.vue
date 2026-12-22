@@ -1,35 +1,34 @@
 <script setup>
+const localMode = import.meta.env.DEV
 import { onMounted, ref, computed, watch, watchEffect } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import EmptyState from '../components/EmptyState.vue'
-import { forumGroupFilters, forumGroups, forumPostsSeed, forumRules } from '../data/pages.js'
-import { demoStore, toggleJoin } from '../stores/demo.js'
+import { forumGroupFilters, forumRules } from '../data/pages.js'
 import { showToast } from '../composables/useToast.js'
-import { openCreateForm } from '../composables/useModal.js'
+import { openCustomDetail, openCreateForm } from '../composables/useModal.js'
 import { createSchemas } from '../data/createSchemas.js'
 import { useApiList } from '../composables/useApiList.js'
 import { apiFetch } from '../services/api.js'
-import { forumBus, bumpForumData } from '../stores/forumBus.js'
+import { forumBus } from '../stores/forumBus.js'
 import { registerCreateSchema } from '../stores/createBus.js'
-import { mapForumGroup, mapForumPost, mergeByTitle } from '../services/resourceCard.js'
+import { mapForumGroup, mapForumPost } from '../services/resourceCard.js'
 
 const groupFilter = ref('all')
 const groupQuery = ref('')
 const postQuery = ref('')
 
-/** 静态小组 + 本地新建的小组 */
 /** 小组与帖子都从后端读 —— 论坛表早前有数据、种子也导入了，却没有任何读接口。 */
 const {
   items: backendGroups,
-  error: groupListError,
+  error: groupListError, loading: groupsLoading,
   load: loadGroups,
-} = useApiList('/api/forum/groups', { fallback: forumGroups })
+} = useApiList('/api/forum/groups')
 
 const {
   items: backendPosts,
-  error: postListError,
+  error: postListError, loading: postsLoading,
   load: loadPosts,
-} = useApiList('/api/forum/posts', { fallback: forumPostsSeed })
+} = useApiList('/api/forum/posts')
 
 onMounted(() => {
   loadGroups()
@@ -50,36 +49,7 @@ watch(
   }
 )
 
-const allGroups = computed(() => {
-  const local = [
-    ...demoStore.groups.map((g) => ({
-      id: `local-${g.title}`,
-      origin: g.origin || 'student',
-      originLabel: g.origin === 'teacher' ? '教师创建' : '学生创建',
-      originClass: g.origin === 'teacher' ? 'blue' : 'green',
-      visibility: ({ public: '公开组', campus: '校内可见', members: '成员可见' })[g.visibility] || '范围待设置',
-      demoLabel: '本地新建',
-      title: g.title,
-      desc: g.description,
-      tags: [g.category || '学习交流'],
-      metas: ['本地演示小组', '实际成员数据待接入'],
-      detailItem: null,
-      detailLabel: '查看详情',
-      joinLabel: ({ open: '加入小组', apply: '申请加入', invite: '邀请加入' })[g.joinMode] || '查看小组',
-      joinMode: g.joinMode === 'apply' ? '申请' : '',
-      keywords: `${g.title} ${g.description} ${g.category || ''}`,
-      isLocal: true,
-    })),
-  ]
-  /**
-   * 后端优先；后端不可达时退回静态示例数据。
-   */
-  if (groupListError.value) return [...local, ...forumGroups.map((g) => ({ ...g, isLocal: false }))]
-  return mergeByTitle(
-    backendGroups.value.map((g) => mapForumGroup(g)),
-    local,
-  )
-})
+const allGroups = computed(() => backendGroups.value.map(mapForumGroup))
 
 const visibleGroups = computed(() => {
   const q = groupQuery.value.trim().toLowerCase()
@@ -90,30 +60,7 @@ const visibleGroups = computed(() => {
   })
 })
 
-const allPosts = computed(() => {
-  const local = [
-    ...demoStore.posts.map((p) => ({
-      id: `local-${p.title}`,
-      icon: 'i-message',
-      title: p.title,
-      desc: p.content,
-      group: ({ embedded: '嵌入式实践学习小组', programming: '编程基础共学小组', project: '项目实践交流' })[p.group] || '学习小组',
-      kind: ({ question: '问题求助', discussion: '普通讨论', resource: '资源推荐', activity: '活动信息' })[p.kind] || '普通讨论',
-      status: '新建',
-      statusClass: 'amber',
-      keywords: `${p.title} ${p.content}`,
-      isLocal: true,
-    })),
-  ]
-  /**
-   * 后端优先；后端不可达时退回静态示例数据。
-   */
-  if (postListError.value) return [...local, ...forumPostsSeed]
-  return mergeByTitle(
-    backendPosts.value.map((p) => mapForumPost(p)),
-    local,
-  )
-})
+const allPosts = computed(() => backendPosts.value.map(mapForumPost))
 
 const visiblePosts = computed(() => {
   const q = postQuery.value.trim().toLowerCase()
@@ -122,38 +69,28 @@ const visiblePosts = computed(() => {
   )
 })
 
-/**
- * 加入小组。
- *
- * 早前只是往 demoStore 里翻个标记 —— 刷新就没了，服务器上的成员数也没动。
- * 现在真的调后端，由后端按小组的加入方式分流：
- *   open    → 直接加入
- *   approve → 提交申请，等管理者审批
- *   invite  → 需要邀请码
- */
-async function onJoin(group) {
-  const groupId = group.groupId || ''
-  /* 本地演示小组没有真实 id，只能记在本地 */
-  if (!groupId) {
-    const { joined, joinedLabel } = toggleJoin(group.title, group.joinMode)
-    showToast(
-      joined
-        ? `已记录本地演示加入：${group.title}`
-        : `已撤销本地演示加入状态：${group.title}`
-    )
-    void joinedLabel
-    return
-  }
-
+const changing = ref(false)
+function showGroup(group, event) {
+  openCustomDetail({
+    title: group.title, subtitle: `${group.originLabel} · ${group.visibility}`,
+    body: group.desc,
+    fields: group.rules.map((rule, i) => [`组规 ${i + 1}`, rule]),
+    note: group.notices.map(n => `${n.title}：${n.body}`).join('\n'),
+  }, event)
+}
+async function changeMembership(group, leave = false) {
+  if (changing.value || (leave && !window.confirm(`确定退出「${group.title}」吗？`))) return
+  changing.value = true
   try {
-    const res = await apiFetch(`/api/forum/groups/${groupId}/members`, {
-      method: 'POST',
-      body: { reason: '' },
-    })
-    bumpForumData()
-    showToast(res.message || '已加入小组。')
+    const path = `/api/forum/groups/${encodeURIComponent(group.groupId)}/members`
+    const res = await apiFetch(leave ? `${path}/me` : path,
+      leave ? { method: 'DELETE' } : { method: 'POST', body: { reason: '' } })
+    showToast(res.message || (leave ? '已退出小组' : '已提交'))
   } catch (err) {
-    showToast(`加入失败：${err?.message || '后端不可达'}`)
+    showToast(err?.message || '操作未确认，请刷新后查看')
+  } finally {
+    await Promise.all([loadGroups(), loadPosts()])
+    changing.value = false
   }
 }
 
@@ -207,24 +144,16 @@ function openCreatePost(event) {
         </p>
       </div>
       <div class="page-heading-actions">
-        <button class="outline-btn" data-create="post">发布讨论</button>
+        <button v-if="localMode" class="outline-btn" data-create="post">发布讨论</button>
         <button class="solid-btn" data-create="group">创建学习小组</button>
       </div>
     </div>
 
-    <div class="page-callout">
-      <AppIcon name="i-info" />
-      <div>原型演示数据。真实平台中的公开、校内可见和成员可见内容必须经过权限校验；小组创建者不能因此获得全站管理权限。</div>
+    <div v-if="groupListError || postListError" class="page-callout" role="alert">
+      {{ groupListError || postListError }}
+      <button class="mini-btn" @click="loadGroups(); loadPosts()">重新加载</button>
     </div>
-
-    <!-- 后端不可达时退回静态示例数据 —— 必须说清楚，否则用户以为看到的是真实数据 -->
-    <div v-if="groupListError || postListError" class="page-callout">
-      <AppIcon name="i-info" />
-      <div>
-        当前展示的是<strong>内置示例内容</strong> —— 后端未连接，读取失败：{{ groupListError || postListError }}。
-        启动本机后端后，本页会自动改为显示数据库中的真实内容。
-      </div>
-    </div>
+    <p v-if="groupsLoading || postsLoading" role="status">正在更新小组和讨论…</p>
 
     <div class="page-toolbar">
       <div class="page-toolbar-left">
@@ -261,7 +190,6 @@ function openCreatePost(event) {
         <div class="page-card-meta">
           <span class="page-badge" :class="g.originClass">{{ g.originLabel }}</span>
           <span class="page-badge">{{ g.visibility }}</span>
-          <span class="demo-label">{{ g.demoLabel }}</span>
         </div>
         <h3>{{ g.title }}</h3>
         <p>{{ g.desc }}</p>
@@ -271,26 +199,23 @@ function openCreatePost(event) {
         <div class="page-card-meta">
           <span v-for="m in g.metas" :key="m">{{ m }}</span>
         </div>
+        <div v-for="n in g.notices" :key="n.id" class="page-callout">
+          <div><strong>{{ n.title }}</strong><p>{{ n.body }}</p></div>
+        </div>
         <div class="page-card-footer">
-          <button
-            v-if="g.detailItem"
-            class="open-card"
-            :data-item="g.detailItem"
-          >
-            {{ g.detailLabel }}
-          </button>
-          <button v-else class="mini-btn" :data-page-item="g.title">{{ g.detailLabel }}</button>
-          <button
-            class="mini-btn primary"
-            @click="onJoin(g)"
-          >
-            {{ demoStore.joinedGroups[g.title] ? (g.joinMode === '申请' ? '已提交申请' : '已加入') : g.joinLabel }}
-          </button>
+          <button class="open-card" @click.stop="showGroup(g, $event)">{{ g.detailLabel }}</button>
+          <template v-if="g.membership === 'joined'">
+            <span class="page-badge green">已加入</span>
+            <button v-if="g.canLeave" class="mini-btn" :disabled="changing" @click="changeMembership(g, true)">退出小组</button>
+          </template>
+          <span v-else-if="g.membership === 'pending'" class="page-badge">等待审批</span>
+          <button v-else-if="g.canJoin" class="mini-btn primary" :disabled="changing" @click="changeMembership(g)">{{ g.joinLabel }}</button>
+          <span v-else class="page-badge">请联系管理者</span>
         </div>
       </article>
 
       <EmptyState
-        v-if="!visibleGroups.length"
+        v-if="!groupsLoading && !groupListError && !visibleGroups.length"
         icon="i-users"
         message="没有找到匹配的学习小组"
         hint="可尝试更短的关键词、切换到「全部」筛选，或在正式平台提交资源建议。"
@@ -303,9 +228,9 @@ function openCreatePost(event) {
       <div class="page-section-head">
         <div>
           <h2>近期讨论</h2>
-          <p>问题求助可标记待回答、讨论中或已解决；真实平台需要保存作者、更新时间和解决状态。</p>
+          <p>浏览你有权阅读的讨论。</p>
         </div>
-        <button class="text-link" data-create="post">
+        <button v-if="localMode" class="text-link" data-create="post">
           发起新讨论 <AppIcon name="i-arrow" />
         </button>
       </div>
@@ -323,16 +248,16 @@ function openCreatePost(event) {
             <div class="page-list-content">
               <strong>{{ p.title }}</strong>
               <p>{{ p.desc }}</p>
-              <small>{{ p.group }} · {{ p.kind }} · 状态示例：{{ p.status }}</small>
+              <small>{{ p.group }} · {{ p.kind }} · 状态：{{ p.status }}</small>
             </div>
             <span class="page-badge" :class="p.statusClass">{{ p.status }}</span>
           </div>
           <EmptyState
-            v-if="!visiblePosts.length"
+            v-if="!postsLoading && !postListError && !visiblePosts.length"
             icon="i-message"
             message="没有找到匹配的讨论"
-            hint="换个关键词，或发起一条新讨论。"
-            action-text="发起新讨论"
+            hint="请尝试其他关键词。"
+            :action-text="localMode ? '发起新讨论' : ''"
             @action="openCreatePost"
           />
         </div>

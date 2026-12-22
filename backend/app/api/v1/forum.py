@@ -19,11 +19,13 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Query
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
+from app.models.teacher_ops import ForumJoinRequest, TeacherNotice
+from app.models.users import UserRole, Role
 
 from app.api.deps import CurrentUser, DbSession
 from app.models.resources import ForumGroup, ForumGroupMember, ForumPost
@@ -50,43 +52,44 @@ def _load_json_array(raw: str | None) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
-def _visible_to(ctx) -> tuple[str, ...]:
-    """当前身份能看到的可见范围。"""
-    if ctx.is_admin:
-        return ("public", "campus", "members")
+def visible_groups(ctx):
+    allowed = ForumGroup.visibility == "public"
     if ctx.user_id:
-        return ("public", "campus", "members")
-    return _PUBLIC_VISIBILITIES
+        joined = select(ForumGroupMember.group_id).where(ForumGroupMember.user_id == ctx.user_id)
+        allowed = or_(allowed, ForumGroup.visibility == "campus", ForumGroup.id.in_(joined),
+                      ForumGroup.creator_id == ctx.user_id,
+                      ForumGroup.id.in_(ctx.capability_scope("group_owner").get("group_ids", [])))
+    return (ForumGroup.status == "active") & allowed
 
 
 @router.get("/groups")
 def list_groups(ctx: CurrentUser, db: DbSession) -> dict[str, Any]:
     """学习小组列表。"""
-    visibilities = _visible_to(ctx)
-    query = (
-        select(ForumGroup)
-        .where(
-            ForumGroup.visibility.in_(visibilities),
-            ForumGroup.status == "active",
-        )
-        .order_by(ForumGroup.member_count.desc(), ForumGroup.created_at.desc())
-        .limit(100)
-    )
-
-    if ctx.user_id:
-        # `private` 的小组只有成员能看到。
-        #
-        # 早前只按 visibility 过滤（public/campus/members），于是连
-        # **创建者自己**都看不到自己建的小组 —— 小组凭空从列表里消失，
-        # 用户会以为没建成功。
-        member_groups = select(ForumGroupMember.group_id).where(
-            ForumGroupMember.user_id == ctx.user_id
-        )
-        query = query.where(
-            or_(ForumGroup.visibility != "private", ForumGroup.id.in_(member_groups))
-        )
-
-    rows = db.execute(query).scalars().all()
+    rows = db.scalars(select(ForumGroup).where(visible_groups(ctx)).order_by(
+        ForumGroup.member_count.desc(), ForumGroup.created_at.desc()
+    ).limit(100)).all()
+    ids = [g.id for g in rows]
+    joined = set(db.scalars(select(ForumGroupMember.group_id).where(
+        ForumGroupMember.user_id == ctx.user_id, ForumGroupMember.group_id.in_(ids)
+    ))) if ctx.user_id else set()
+    joined.update(g.id for g in rows if g.creator_id and g.creator_id == ctx.user_id)
+    pending = set(db.scalars(select(ForumJoinRequest.group_id).where(
+        ForumJoinRequest.applicant_id == ctx.user_id, ForumJoinRequest.group_id.in_(ids),
+        ForumJoinRequest.status == "pending"
+    ))) if ctx.user_id else set()
+    teachers = set(db.scalars(select(UserRole.user_id).join(Role, Role.id == UserRole.role_id).where(
+        UserRole.user_id.in_([g.creator_id for g in rows]), Role.code == "teacher"
+    )))
+    notices = {}
+    if joined:
+        for notice in db.scalars(select(TeacherNotice).where(
+            TeacherNotice.group_id.in_(joined), TeacherNotice.state == "published",
+            TeacherNotice.pinned.is_(True), TeacherNotice.published_at <= datetime.now(),
+            or_(TeacherNotice.expires_at.is_(None), TeacherNotice.expires_at > datetime.now()),
+        ).order_by(TeacherNotice.published_at.desc(), TeacherNotice.id.desc())):
+            notices.setdefault(notice.group_id, []).append({
+                "id": notice.id, "title": notice.title, "body": notice.body or "",
+            })
 
     items = [
         {
@@ -94,6 +97,10 @@ def list_groups(ctx: CurrentUser, db: DbSession) -> dict[str, Any]:
             "name": g.name,
             "description": g.description or "",
             "creator_id": g.creator_id,
+            "can_leave": g.id in joined and g.creator_id != ctx.user_id,
+            "teacher_created": g.creator_id in teachers,
+            "membership": "joined" if g.id in joined else "pending" if g.id in pending else "none",
+            "notices": notices.get(g.id, []),
             "join_policy": g.join_policy,
             "visibility": g.visibility,
             "channels": _load_json_array(g.channels),
@@ -115,13 +122,14 @@ def list_posts(
     offset: int = Query(0, ge=0),
 ) -> dict[str, Any]:
     """帖子列表。只返回已发布的。"""
-    query = select(ForumPost).where(ForumPost.status == "published")
-    count_query = select(func.count(ForumPost.id)).where(ForumPost.status == "published")
+    groups = select(ForumGroup.id).where(visible_groups(ctx))
+    allowed = ForumPost.group_id.in_(groups)
+    if ctx.user_id:
+        allowed = or_(allowed, ForumPost.group_id.is_(None))
+    query = select(ForumPost).where(ForumPost.status == "published", allowed)
     if group_id:
         query = query.where(ForumPost.group_id == group_id)
-        count_query = count_query.where(ForumPost.group_id == group_id)
-
-    total = db.execute(count_query).scalar_one()
+    total = db.scalar(select(func.count()).select_from(query.subquery()))
 
     rows = db.execute(
         query.order_by(ForumPost.created_at.desc()).limit(limit).offset(offset)

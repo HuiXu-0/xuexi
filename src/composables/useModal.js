@@ -124,6 +124,7 @@ async function open(payload, ev) {
     body: payload.body || '',
     fields: payload.fields || [],
     note: payload.note || '',
+    url: /^https?:\/\//i.test(payload.url || '') ? payload.url : '',
     schema: payload.schema || null,
     isCreate: !!payload.isCreate,
     createKind: payload.createKind || '',
@@ -319,8 +320,8 @@ export function openDetail(key, ev, contentMap) {
   open({ kind: 'detail', title: item.title, subtitle: item.subtitle, body: item.body, fields: item.fields }, ev)
 }
 
-export function openCustomDetail({ title, subtitle = '', body = '', fields = [], note = '' }, ev) {
-  open({ kind: 'detail', title, subtitle, body, fields, note }, ev)
+export function openCustomDetail({ title, subtitle = '', body = '', fields = [], note = '', url = '' }, ev) {
+  open({ kind: 'detail', title, subtitle, body, fields, note, url }, ev)
 }
 
 export function openPolicy(kind, ev, policyMap) {

@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.db import SessionLocal
-from app.core.errors import SafeFallbackRequired
+from app.core.errors import ConflictError, SafeFallbackRequired, ValidationFailed
 from app.models.moderation import (
     ModerationCase,
     ModerationDecision,
@@ -105,6 +105,24 @@ def content_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]
 
 
+def resource_snapshot(resource: Resource) -> dict[str, str]:
+    """模型、人工审核与版本绑定共用持久化内容，不接收客户端快照。"""
+    body = resource.summary or ""
+    if resource.note:
+        body = resource.note.body
+    elif resource.project_case:
+        body = "\n".join(filter(None, [resource.project_case.project_goal,
+                                     resource.project_case.implementation_summary]))
+    elif resource.notice:
+        body = resource.notice.body
+    url = resource.external.url if resource.external else resource.source_url
+    if resource.competition:
+        url = resource.competition.official_url or url
+    return {"title": resource.title, "summary": resource.summary or "", "body": body or "",
+            "url": url or "", "source_note": resource.source_note or "",
+            "visibility": resource.visibility, "license_code": resource.license_code}
+
+
 def create_case(
     db: Session,
     *,
@@ -120,6 +138,8 @@ def create_case(
     **案件绑定内容版本与哈希** —— 防止审核旧版本后误放新版本（设计书 §7.3）。
     """
     snapshot_text = json.dumps(snapshot, ensure_ascii=False, sort_keys=True)
+    if len(snapshot_text.encode()) > 65535:
+        raise ValidationFailed("内容快照超出存储上限，请缩短正文或摘要。")
     case = ModerationCase(
         id=f"MOD-{uuid.uuid4().hex[:12].upper()}",
         content_type=content_type,
@@ -156,6 +176,9 @@ def analyze_case(
         k: str(v) for k, v in snapshot.items() if isinstance(v, str)
     }
 
+    db.refresh(case, with_for_update=True)
+    if case.status != "created":
+        raise ConflictError("案件已经处理，不能重复分析。")
     case.status = "analyzing"
     db.commit()
 
@@ -204,7 +227,19 @@ def analyze_case(
     # 于是 ALLOW 的内容永远卡在 draft（案件 approved 了，内容却发不出去），
     # REJECT 的内容也还挂着 draft。
     # 设计书 §5.7：ALLOW「由业务服务推进发布」、REJECT「向作者展示原因与修改/申诉入口」。
-    resource = _target_resource(db, case)
+    # 模型调用期间不持有锁；返回后与建案统一按“资源 → 案件”顺序锁定。
+    lock_review_target(db, case)
+    db.refresh(case, with_for_update=True)
+    if case.status != "analyzing":
+        raise ConflictError("案件已由其他审核人处理，请刷新查看。")
+    try:
+        resource = _target_resource(db, case)
+    except ConflictError:
+        # 过期任务不应一直留在分析队列，更不能作用于当前稿。
+        case.status = "closed"
+        case.updated_at = datetime.now()
+        db.commit()
+        raise
     if decision_name == "ALLOW":
         case.status = "approved"
         if resource is not None and resource.status == "draft":
@@ -218,6 +253,8 @@ def analyze_case(
             resource.status = "removed"
     elif decision_name == "REVIEW":
         case.status = "pending_human_review"
+        if resource is not None and resource.status == "draft" and resource.content_hash:
+            resource.status = "review"
 
 
     # ── 第四步：落决策记录 ──
@@ -319,6 +356,7 @@ def apply_review_action(
     if actor_type == "teacher":
         _assert_reviewer_scope(db, case, actor_id)
 
+    resource = _target_resource(db, case)
     overrode = bool(agent_decision and agent_decision != {"approve": "ALLOW", "reject": "REJECT"}.get(action, agent_decision))
     review = ModerationReview(
         id=str(uuid.uuid4()),
@@ -333,7 +371,6 @@ def apply_review_action(
     db.add(review)
 
     # ── 状态流转 ──
-    resource = _target_resource(db, case)
     if action == "defer":
         case.status = "transferred"
     elif action == "dismiss":
@@ -359,8 +396,6 @@ def apply_review_action(
             resource.published_at = datetime.now()
 
     case.updated_at = datetime.now()
-    db.commit()
-
     record_audit(
         db,
         actor_type="user",
@@ -431,6 +466,10 @@ def _assert_reviewer_scope(db: Session, case: ModerationCase, reviewer_id: str) 
         raise PermissionDenied("该案件不在您的审核授权范围内。")
 
 
+def lock_review_target(db: Session, case: ModerationCase) -> None:
+    db.execute(select(Resource.id).where(Resource.id == case.content_id).with_for_update()).first()
+
+
 def _target_resource(db: Session, case: ModerationCase) -> Resource | None:
     """找到案件对应的资源（若审核对象是资源类型）。"""
     if case.content_type in (
@@ -440,7 +479,14 @@ def _target_resource(db: Session, case: ModerationCase) -> Resource | None:
         "competition",
         "official_notice",
     ):
-        return db.get(Resource, case.content_id)
+        row = db.get(Resource, case.content_id, with_for_update=True, populate_existing=True)
+        if row is None or row.resource_type != case.content_type:
+            raise ConflictError("被审资源已不存在或类型不一致。")
+        if (row.version != case.content_version
+                or (row.content_hash and row.content_hash != case.content_hash)
+                or row.status in {"archived", "deleted"}):
+            raise ConflictError("内容已更改或撤回，本次审核仅适用于旧版本。")
+        return row
     return None
 
 

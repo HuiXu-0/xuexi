@@ -44,6 +44,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.api.deps import DbSession, RequiredUser
 from app.models.resources import ForumGroup, ForumGroupMember, ForumPost
 from app.models.teacher_ops import ForumJoinRequest, TeacherNotice
@@ -186,6 +187,8 @@ def create_group(payload: GroupCreate, ctx: RequiredUser, db: DbSession) -> dict
     _require_login(ctx)
     _require_permission(ctx, "group:create", "当前账号没有创建学习小组的权限")
 
+    if not get_settings().local_mode and payload.join_policy in {"invite", "course"}:
+        raise HTTPException(status_code=403, detail="试点仅支持开放加入或申请审批。")
     if payload.join_policy not in JOIN_POLICIES:
         raise HTTPException(
             status_code=400, detail=f"加入方式只能是 {' / '.join(JOIN_POLICIES)}"
@@ -240,9 +243,7 @@ def create_group(payload: GroupCreate, ctx: RequiredUser, db: DbSession) -> dict
     db.flush()
 
     _grant_group_owner(db, ctx.user_id, group)
-    db.commit()
-    db.refresh(group)
-
+    db.flush()
     record_audit(
         db,
         actor_type="user",
@@ -303,6 +304,8 @@ def update_group(
     if not _can_manage(db, ctx, group):
         raise HTTPException(status_code=403, detail="只有小组管理者可以修改该小组")
 
+    if not get_settings().local_mode and payload.join_policy in {"invite", "course"}:
+        raise HTTPException(status_code=403, detail="试点仅支持开放加入或申请审批。")
     if payload.visibility is not None:
         if payload.visibility not in VISIBILITIES:
             raise HTTPException(status_code=400, detail="可见范围取值不合法")
@@ -316,6 +319,8 @@ def update_group(
             raise HTTPException(status_code=400, detail="状态只能是 active / archived")
         group.status = payload.status
     if payload.title is not None:
+        if not payload.title.strip():
+            raise HTTPException(status_code=422, detail="小组名称不能为空")
         group.name = payload.title.strip()
     if payload.description is not None:
         group.description = payload.description.strip()
@@ -330,9 +335,7 @@ def update_group(
         group.rules = json.dumps([r for r in payload.rules if r], ensure_ascii=False)
 
     group.updated_at = datetime.now()
-    db.commit()
-    db.refresh(group)
-
+    db.flush()
     record_audit(
         db,
         actor_type="user",
@@ -360,11 +363,15 @@ def list_group_notices(group_id: str, ctx: RequiredUser, db: DbSession) -> dict[
     group = db.get(ForumGroup, group_id)
     if group is None:
         raise HTTPException(status_code=404, detail="小组不存在")
-    if not _can_manage(db, ctx, group):
-        raise HTTPException(status_code=403, detail="只有小组管理者可以查看管理公告")
+    if not _can_manage(db, ctx, group) and (
+        group.status != "active" or not _is_member(db, group_id, ctx.user_id)
+    ):
+        raise HTTPException(status_code=403, detail="仅小组成员可查看公告")
     rows = db.execute(
         select(TeacherNotice)
-        .where(TeacherNotice.group_id == group_id)
+        .where(TeacherNotice.group_id == group_id, TeacherNotice.state == "published",
+               TeacherNotice.published_at <= datetime.now(),
+               (TeacherNotice.expires_at.is_(None)) | (TeacherNotice.expires_at > datetime.now()))
         .order_by(TeacherNotice.published_at.desc())
     ).scalars().all()
     return {"items": [
@@ -387,6 +394,8 @@ def publish_group_notice(
         raise HTTPException(status_code=404, detail="小组不存在")
     if not _can_manage(db, ctx, group):
         raise HTTPException(status_code=403, detail="只有小组管理者可以发布小组公告")
+    if group.status != "active" or not payload.title.strip():
+        raise HTTPException(status_code=422, detail="请在进行中的小组填写有效公告标题")
     row = TeacherNotice(
         id=f"notice_{uuid.uuid4().hex[:12]}",
         group_id=group_id,
@@ -398,12 +407,10 @@ def publish_group_notice(
         visibility=group.visibility,
         pinned=True,
         state="published",
-        published_at=datetime.now(),
+        published_at=datetime.now().replace(microsecond=0),
         created_at=datetime.now(),
     )
     db.add(row)
-    db.commit()
-    db.refresh(row)
     record_audit(
         db, actor_type="user", actor_id=ctx.user_id, action="forum.group_notice_publish",
         target_type="teacher_notice", target_id=row.id, reason="发布小组置顶公告",
@@ -440,8 +447,7 @@ def _join_directly(db: Session, ctx, group: ForumGroup) -> dict[str, Any]:
     )
     group.member_count = (group.member_count or 0) + 1
     group.updated_at = datetime.now()
-    db.commit()
-
+    db.flush()
     record_audit(
         db,
         actor_type="user",
@@ -476,13 +482,17 @@ def join_group(
     """
     _require_login(ctx)
 
-    group = db.get(ForumGroup, group_id)
+    group = db.get(ForumGroup, group_id, with_for_update=True, populate_existing=True)
     if group is None:
         raise HTTPException(status_code=404, detail="小组不存在")
     if group.status != "active":
         raise HTTPException(status_code=409, detail="该小组已归档，无法加入")
+    if group.visibility == "private" and group.join_policy != "invite":
+        raise HTTPException(status_code=403, detail="私密小组不能自行加入")
 
-    if _is_member(db, group_id, ctx.user_id):
+    if db.scalar(select(ForumGroupMember).where(
+        ForumGroupMember.group_id == group_id, ForumGroupMember.user_id == ctx.user_id
+    ).with_for_update()):
         raise HTTPException(status_code=409, detail="你已经是该小组成员")
 
     # 已经有待处理的申请 → 不重复提交
@@ -491,11 +501,13 @@ def join_group(
             ForumJoinRequest.group_id == group_id,
             ForumJoinRequest.applicant_id == ctx.user_id,
             ForumJoinRequest.status == "pending",
-        )
+        ).with_for_update()
     ).scalars().first()
     if pending is not None:
         raise HTTPException(status_code=409, detail="你已提交过加入申请，正在等待处理")
 
+    if not get_settings().local_mode and group.join_policy not in {"open", "approve"}:
+        raise HTTPException(status_code=403, detail="该加入方式暂未开放。")
     if group.join_policy == "open":
         return _join_directly(db, ctx, group)
 
@@ -525,8 +537,7 @@ def join_group(
             created_at=datetime.now(),
         )
     )
-    db.commit()
-
+    db.flush()
     record_audit(
         db,
         actor_type="user",
@@ -551,7 +562,7 @@ def leave_group(group_id: str, ctx: RequiredUser, db: DbSession) -> dict[str, An
     """退出小组。"""
     _require_login(ctx)
 
-    group = db.get(ForumGroup, group_id)
+    group = db.get(ForumGroup, group_id, with_for_update=True, populate_existing=True)
     if group is None:
         raise HTTPException(status_code=404, detail="小组不存在")
 
@@ -559,7 +570,7 @@ def leave_group(group_id: str, ctx: RequiredUser, db: DbSession) -> dict[str, An
         select(ForumGroupMember).where(
             ForumGroupMember.group_id == group_id,
             ForumGroupMember.user_id == ctx.user_id,
-        )
+        ).with_for_update()
     ).scalars().first()
     if member is None:
         raise HTTPException(status_code=404, detail="你不是该小组成员")
@@ -572,8 +583,7 @@ def leave_group(group_id: str, ctx: RequiredUser, db: DbSession) -> dict[str, An
     db.delete(member)
     group.member_count = max(0, (group.member_count or 0) - 1)
     group.updated_at = datetime.now()
-    db.commit()
-
+    db.flush()
     record_audit(
         db,
         actor_type="user",
@@ -601,6 +611,8 @@ def list_members(group_id: str, ctx: RequiredUser, db: DbSession) -> dict[str, A
     if group is None:
         raise HTTPException(status_code=404, detail="小组不存在")
 
+    if not _can_manage(db, ctx, group) and not _is_member(db, group_id, ctx.user_id):
+        raise HTTPException(status_code=403, detail="仅成员可查看名单")
     rows = db.execute(
         select(ForumGroupMember, User)
         .join(User, User.id == ForumGroupMember.user_id)
@@ -653,6 +665,8 @@ def create_post(payload: PostCreate, ctx: RequiredUser, db: DbSession) -> dict[s
     """发布论坛帖子。"""
     _require_login(ctx)
 
+    if not get_settings().local_mode:
+        raise HTTPException(status_code=403, detail="试点期间暂不开放发帖和回复。")
     if payload.kind not in POST_KINDS:
         raise HTTPException(status_code=400, detail=f"内容类型只能是 {' / '.join(POST_KINDS)}")
 
@@ -677,9 +691,7 @@ def create_post(payload: PostCreate, ctx: RequiredUser, db: DbSession) -> dict[s
         created_at=datetime.now(),
     )
     db.add(post)
-    db.commit()
-    db.refresh(post)
-
+    db.flush()
     record_audit(
         db,
         actor_type="user",
@@ -718,6 +730,8 @@ def reply_post(
     """回复一个帖子。"""
     _require_login(ctx)
 
+    if not get_settings().local_mode:
+        raise HTTPException(status_code=403, detail="试点期间暂不开放发帖和回复。")
     parent = db.get(ForumPost, post_id)
     if parent is None:
         raise HTTPException(status_code=404, detail="帖子不存在")
@@ -727,6 +741,8 @@ def reply_post(
     group = None
     if parent.group_id:
         group = db.get(ForumGroup, parent.group_id)
+        if group is None or group.status != "active":
+            raise HTTPException(status_code=409, detail="该组已不可回复")
     _check_post_permission(db, ctx, group)
 
     rid = f"fp_u_{uuid.uuid4().hex[:12]}"
@@ -742,9 +758,7 @@ def reply_post(
         created_at=datetime.now(),
     )
     db.add(reply)
-    db.commit()
-    db.refresh(reply)
-
+    db.flush()
     record_audit(
         db,
         actor_type="user",

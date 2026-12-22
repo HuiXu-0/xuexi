@@ -20,6 +20,7 @@ from typing import Any
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.errors import PermissionDenied
 from app.models.resources import Resource
 from app.models.users import User, UserCapability
@@ -81,7 +82,7 @@ def load_user_context(db: Session, user_id: str | None) -> UserContext:
         return UserContext(user_id=None)
 
     user = db.get(User, user_id)
-    if user is None or user.status != "active":
+    if user is None or user.status != "active" or not get_settings().campus_access(user.id, user.email):
         return UserContext(user_id=None)
 
     role_codes = [ur.role.code for ur in user.roles]

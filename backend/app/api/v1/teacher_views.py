@@ -36,7 +36,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import DbSession, RequiredUser
 from app.models.audit import AuditEvent
 from app.models.moderation import ModerationCase, ModerationReview
-from app.models.resources import ForumGroup, Resource
+from app.models.resources import ForumGroup, ForumGroupMember, Resource
 from app.models.teacher_ops import (
     ForumJoinRequest,
     ResourceCaseAuthorization,
@@ -118,6 +118,13 @@ def _group_visible(ctx, group) -> bool:
         return True
     scope = ctx.capability_scope("group_owner")
     return group.id in (scope.get("group_ids") or [])
+
+
+def _managed_group_ids(ctx):
+    grants = ctx.capability_scope("group_owner").get("group_ids", [])
+    return select(ForumGroup.id).where(
+        (ForumGroup.creator_id == ctx.user_id) | ForumGroup.id.in_(grants)
+    )
 
 
 def _group_payload(db: Session, group, pending_count: int) -> dict[str, Any]:
@@ -202,7 +209,6 @@ def list_join_requests(
     """某个小组的成员加入申请。"""
     _require_teacher(ctx)
 
-
     group = db.get(ForumGroup, group_id)
     if group is None:
         raise HTTPException(status_code=404, detail="小组不存在")
@@ -261,28 +267,35 @@ def handle_join_request(
     if not ctx.has_permission("group:manage"):
         raise HTTPException(status_code=403, detail="当前账号没有管理学习小组的权限")
 
-    group = db.get(ForumGroup, group_id)
+    group = db.get(ForumGroup, group_id, with_for_update=True, populate_existing=True)
     if group is None:
         raise HTTPException(status_code=404, detail="小组不存在")
     if not _group_visible(ctx, group):
         raise HTTPException(status_code=403, detail="无权处理该小组的申请")
-
-    req = db.get(ForumJoinRequest, request_id)
+    req = db.get(ForumJoinRequest, request_id, with_for_update=True, populate_existing=True)
     if req is None or req.group_id != group_id:
         raise HTTPException(status_code=404, detail="申请不存在")
     if req.status != "pending":
         raise HTTPException(status_code=409, detail=f"该申请已被处理（当前状态 {req.status}）")
 
+    if payload.approved:
+        if group.status != "active":
+            raise HTTPException(status_code=409, detail="小组已归档，不能批准加入。")
+        applicant = db.get(User, req.applicant_id) if req.applicant_id else None
+        if not applicant or applicant.status != "active":
+            raise HTTPException(status_code=409, detail="申请未关联有效账号，请联系申请人重新提交。")
+        member = db.scalar(select(ForumGroupMember).where(
+            ForumGroupMember.group_id == group_id, ForumGroupMember.user_id == applicant.id
+        ).with_for_update())
+        if member is None:
+            db.add(ForumGroupMember(
+                id=f"{group_id}:{applicant.id}", group_id=group_id, user_id=applicant.id,
+            ))
+            group.member_count += 1
     req.status = "approved" if payload.approved else "rejected"
     req.handled_by = ctx.user_id
     req.handled_at = datetime.now()
-
-    if payload.approved:
-        group.member_count = (group.member_count or 0) + 1
-
-    db.commit()
-    db.refresh(req)
-
+    # 审计与成员关系、人数、申请结果一起提交。
     record_audit(
         db,
         actor_type="user",
@@ -314,7 +327,7 @@ def list_teacher_notices(
     _require_content_admin(ctx)
 
     rows = db.execute(
-        select(TeacherNotice).order_by(
+        select(TeacherNotice).where(TeacherNotice.group_id.is_(None)).order_by(
             TeacherNotice.pinned.desc(), TeacherNotice.published_at.desc()
         )
     ).scalars().all()
@@ -357,6 +370,8 @@ def list_teacher_questions(
     _require_teacher(ctx)
 
     stmt = select(TeacherQuestion)
+    if not ctx.is_admin:
+        stmt = stmt.where(TeacherQuestion.group_id.in_(_managed_group_ids(ctx)))
     if status:
         stmt = stmt.where(TeacherQuestion.status == status)
     rows = db.execute(stmt.order_by(TeacherQuestion.created_at.desc())).scalars().all()
@@ -400,7 +415,10 @@ def reply_teacher_question(
     """回复学生问题。"""
     _require_teacher(ctx)
 
-    q = db.get(TeacherQuestion, question_id)
+    stmt = select(TeacherQuestion).where(TeacherQuestion.id == question_id)
+    if not ctx.is_admin:
+        stmt = stmt.where(TeacherQuestion.group_id.in_(_managed_group_ids(ctx)))
+    q = db.scalar(stmt.with_for_update())
     if q is None:
         raise HTTPException(status_code=404, detail="问题不存在")
     if q.status == "closed":
@@ -437,7 +455,9 @@ def list_case_authorizations(
     _require_teacher(ctx)
 
     rows = db.execute(
-        select(ResourceCaseAuthorization).order_by(
+        select(ResourceCaseAuthorization).where(
+            True if ctx.is_admin else ResourceCaseAuthorization.requested_by == ctx.user_id
+        ).order_by(
             ResourceCaseAuthorization.updated_at.desc()
         )
     ).scalars().all()
@@ -489,7 +509,7 @@ def remind_case_authorization(
     _require_teacher(ctx)
 
     a = db.get(ResourceCaseAuthorization, auth_id)
-    if a is None:
+    if a is None or (not ctx.is_admin and a.requested_by != ctx.user_id):
         raise HTTPException(status_code=404, detail="确认记录不存在")
     if a.state not in ("pending", "modified"):
         raise HTTPException(status_code=409, detail=f"该记录无需提醒（当前状态 {a.state}）")
@@ -524,15 +544,12 @@ def list_teacher_content(
 ) -> dict[str, Any]:
     """教师自己发布的内容。
 
-    内容管理员（content_admin）能看到全部 —— 那是校级内容管理职责；
-    普通教师只看自己创建的。
+    校级通知管理权不是查看他人私人草稿的授权。
     """
     _require_teacher(ctx)
 
     stmt = select(Resource)
-    if ctx.has_capability("content_admin"):
-        pass  # 校级内容管理：全部内容
-    else:
+    if not ctx.is_admin:
         stmt = stmt.where(
             (Resource.author_id == ctx.user_id) | (Resource.created_by == ctx.user_id)
         )
@@ -579,7 +596,6 @@ def teacher_overview(
     """
     _require_teacher(ctx)
 
-
     my_groups = [
         g for g in db.execute(select(ForumGroup)).scalars().all()
         if _group_visible(ctx, g)
@@ -603,12 +619,14 @@ def teacher_overview(
     open_questions = db.execute(
         select(func.count())
         .select_from(TeacherQuestion)
+        .where(True if ctx.is_admin else TeacherQuestion.group_id.in_(group_ids))
         .where(TeacherQuestion.status.notin_(("replied", "closed")))
     ).scalar_one()
 
     pending_auth = db.execute(
         select(func.count())
         .select_from(ResourceCaseAuthorization)
+        .where(True if ctx.is_admin else ResourceCaseAuthorization.requested_by == ctx.user_id)
         .where(ResourceCaseAuthorization.state.in_(("pending", "modified")))
     ).scalar_one()
 
@@ -617,7 +635,7 @@ def teacher_overview(
     review_stmt = select(func.count()).select_from(ModerationCase).where(
         ModerationCase.status.in_(("analyzing", "pending_human_review"))
     )
-    if allowed_types:
+    if not ctx.is_admin:
         review_stmt = review_stmt.where(ModerationCase.content_type.in_(allowed_types))
     pending_reviews = db.execute(review_stmt).scalar_one()
 

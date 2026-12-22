@@ -2,7 +2,6 @@
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from './AppIcon.vue'
-import { notifications } from '../data/content.js'
 import { roleMeta } from '../data/dict.js'
 import { authStore, currentNav, signOut } from '../stores/auth.js'
 import { showToast } from '../composables/useToast.js'
@@ -209,7 +208,7 @@ function onLogout() {
         <span class="demo-dot"></span>
         <span>校园学习平台 · 学习资源 / 实践成果 / 知识协作</span>
       </div>
-      <div class="topline-right">首页内容为交互演示，正式使用时展示已核实信息与真实内容</div>
+      <div class="topline-right">校园试点 · 请遵守资料使用许可</div>
     </div>
   </div>
 
@@ -280,16 +279,11 @@ function onLogout() {
             @click.stop="notifOpen = !notifOpen"
           >
             <AppIcon name="i-bell" />
-            <span class="notify-dot"></span>
           </button>
           <div class="notification-pop" :class="{ open: notifOpen }">
             <h3>通知与消息</h3>
-            <div v-for="n in notifications" :key="n.title" class="notification-row">
-              <strong>{{ n.title }}</strong>{{ n.text }}
-            </div>
-            <button class="text-link" data-modal="notifications">
-              查看通知规则 <AppIcon name="i-arrow" />
-            </button>
+            <div class="notification-row">个人中心可查询审核和反馈进度，小组公告请在学习论坛查看。</div>
+            <button class="text-link" data-route="profile" @click="notifOpen = false">查看个人进度</button>
           </div>
         </div>
 

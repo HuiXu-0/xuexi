@@ -45,6 +45,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.api.deps import DbSession, RequiredUser
 from app.models.resources import Resource
 from app.models.teacher_ops import ResourceCaseAuthorization
@@ -171,8 +172,12 @@ def create_recommendation(
     """
     _require_login(ctx)
 
-    resource = db.get(Resource, payload.case_id)
-    if resource is None:
+    if not get_settings().local_mode:
+        raise HTTPException(status_code=403, detail="试点暂不开放新推荐，已有授权仍可查阅和撤回。")
+    from app.services.permission_service import can_view_resource
+
+    resource = db.get(Resource, payload.case_id, with_for_update=True)
+    if resource is None or not can_view_resource(ctx, resource):
         raise HTTPException(status_code=404, detail="案例不存在")
     if resource.resource_type != "project_case":
         raise HTTPException(status_code=400, detail="只有项目案例可以走推荐流程")
@@ -195,6 +200,7 @@ def create_recommendation(
         id=aid,
         case_id=payload.case_id,
         case_title=resource.title,
+        requested_by=ctx.user_id,
         student_id=resource.author_id,
         sections=json.dumps(sections, ensure_ascii=False),
         state="pending",
@@ -203,9 +209,7 @@ def create_recommendation(
         updated_at=datetime.now(),
     )
     db.add(auth)
-    db.commit()
-    db.refresh(auth)
-
+    db.flush()
     record_audit(
         db,
         actor_type="user",
@@ -283,6 +287,8 @@ def get_case_authorization(
             "confirmed_at": None,
             "updated_at": None,
         }
+    if not ctx.is_admin and ctx.user_id not in {auth.student_id, auth.requested_by}:
+        raise HTTPException(status_code=404, detail="没有可见的授权记录")
     return _auth_payload(auth)
 
 
@@ -348,9 +354,7 @@ def decide(
         auth.note = payload.note.strip()
     auth.confirmed_at = datetime.now()
     auth.updated_at = datetime.now()
-    db.commit()
-    db.refresh(auth)
-
+    db.flush()
     record_audit(
         db,
         actor_type="user",
@@ -416,9 +420,7 @@ def revoke(
     auth.state = "revoked"
     auth.sections = json.dumps(sections, ensure_ascii=False)
     auth.updated_at = datetime.now()
-    db.commit()
-    db.refresh(auth)
-
+    db.flush()
     record_audit(
         db,
         actor_type="user",

@@ -325,6 +325,9 @@ def seed_teacher_data(db: Session) -> None:
 
 
 def main() -> None:
+    from app.core.config import get_settings
+    if not get_settings().local_mode:
+        raise RuntimeError("预发布和生产环境禁止导入演示数据。")
     from app.core.db import SessionLocal, engine
 
     db = SessionLocal()

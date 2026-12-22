@@ -4,8 +4,7 @@ import AdminShell from '../../components/AdminShell.vue'
 import { useApiList } from '../../composables/useApiList.js'
 import AppIcon from '../../components/AppIcon.vue'
 import AdminReasonForm from '../../components/AdminReasonForm.vue'
-import { adminStore, applyAdminAction } from '../../stores/admin.js'
-import { ruleSeeds, ruleStates, ruleMeta } from '../../data/admin.js'
+import { ruleMeta } from '../../data/admin.js'
 import { showToast } from '../../composables/useToast.js'
 import { apiFetch } from '../../services/api.js'
 
@@ -26,8 +25,6 @@ function mapRemoteRule(r) {
     name: r.name,
     type: r.rule_type === 'deterministic' ? '确定性规则' : '语义规则',
     scope: r.scope || '全部提交字段',
-    hits: 0,
-    falsePositives: 0,
     state: r.enabled ? 'active' : 'disabled',
     version: 'v' + (r.version || 1),
     body: r.body || '',
@@ -42,12 +39,6 @@ function mapRemoteRule(r) {
 }
 
 
-/**
- * 从后端读管理端列表。
- *
- * 后端不可达（静态站点访问不到本机 8000 端口）时保留前端自带的示例数据，
- * 并在界面上标注 —— 不能让管理员以为看到的是真实数据。
- */
 const {
   items: remoteItems,
   error: listError,
@@ -56,41 +47,12 @@ const {
 
 onMounted(loadList)
 
-const rules = computed(() => {
-  const local = ruleSeeds.map((r) => { 
-    const rt = adminStore.ruleStates[r.id] || {}
-    return {
-      ...r,
-      state: rt.state || r.state,
-      version: rt.version || r.version,
-      hits: rt.hits ?? r.hits,
-      falsePositives: rt.falsePositives ?? r.falsePositives,
-      history: rt.history || [],
-      versions: r.versions || [],
-      body: r.body || '',
-    }
-  })
-  if (listError.value) return local
-  const remote = remoteItems.value.map(mapRemoteRule)
-  const remoteIds = new Set(remote.map((x) => x.id))
-  const sessionOnly = local.filter((x) => adminStore.ruleStates[x.id])
-  return [...remote, ...sessionOnly.filter((x) => !remoteIds.has(x.id))]
-})
-
-/** 误判率超过 15% 的规则需要重点关注 */
-function fpRate(r) {
-  if (!r.hits) return 0
-  return Math.round((r.falsePositives / r.hits) * 100)
-}
+const rules = computed(() => remoteItems.value.map(mapRemoteRule))
 
 const stats = computed(() => [
   { label: '规则总数', value: rules.value.length, note: '含草稿与已停用' },
   { label: '启用中', value: rules.value.filter((r) => r.state === 'active').length, note: '参与自动审核' },
-  {
-    label: '高误判规则',
-    value: rules.value.filter((r) => fpRate(r) >= 15).length,
-    note: '误判率 ≥ 15%，建议复查',
-  },
+  { label: '命中与误判', value: '暂无统计', note: '尚未接入样本统计' },
 ])
 
 /* ---------- 操作 ---------- */
@@ -126,13 +88,6 @@ const actionDef = {
     danger: false,
     confirm: '确认启用',
   },
-  sample: {
-    type: 'ruleUpdate',
-    label: '抽查命中样本',
-    hint: '可说明抽查范围与结论。',
-    danger: false,
-    confirm: '确认抽查',
-  },
 }
 
 function ask(rule, action) {
@@ -152,15 +107,6 @@ async function confirm({ reason, caseNo }) {
   if (!def) return
 
   try {
-    if (action === 'sample') {
-      await applyAdminAction({
-        type: def.type, target: `${rule.name} ${rule.version}`, reason, caseNo: caseNo || rule.id,
-        mutate: () => '抽查记录已写入审计日志；命中样本查看仍需后续接入。',
-      })
-      cancel()
-      showToast('抽查操作已记录。')
-      return
-    }
     const body = {
       reason,
       ...(action === 'update' ? { body: (ruleDrafts[rule.id] || '').trim() } : {}),
@@ -195,7 +141,8 @@ async function confirm({ reason, caseNo }) {
       </div>
     </div>
 
-    <div class="page-stats">
+    <p v-if="listError" role="alert">读取失败：{{ listError }} <button class="mini-btn" @click="loadList">重试</button></p>
+    <div v-else class="page-stats">
       <div v-for="s in stats" :key="s.label" class="page-stat">
         <span>{{ s.label }}</span>
         <strong>{{ s.value }}</strong>
@@ -217,23 +164,12 @@ async function confirm({ reason, caseNo }) {
         <span class="admin-item-chip">编号：{{ r.id }}</span>
         <span class="admin-item-chip">类型：{{ r.type }}</span>
         <span class="admin-item-chip">版本：{{ r.version }}</span>
-        <span class="admin-item-chip">近期命中：{{ r.hits }}</span>
-        <span
-          class="admin-item-chip"
-          :class="fpRate(r) >= 15 ? 'amber' : fpRate(r) >= 5 ? 'medium' : 'green'"
-        >
-          误判反馈：{{ r.falsePositives }}（{{ fpRate(r) }}%）
-        </span>
       </div>
       <details class="mt-12">
         <summary>查看当前规则内容</summary>
         <pre class="review-snippet">{{ r.body || '当前规则未填写正文。' }}</pre>
       </details>
 
-      <p v-if="fpRate(r) >= 15" class="review-snippet">
-        误判率偏高，可能存在把技术讨论或教学引用误判为违规的情况。
-        建议先抽查命中样本，再决定是调整规则还是暂时停用。
-      </p>
       <div v-if="pending.id === r.id && pending.action === 'update'" class="form-row mt-12">
         <label :for="`ruleBody-${r.id}`">规则内容</label>
         <textarea :id="`ruleBody-${r.id}`" v-model="ruleDrafts[r.id]" class="textarea-md" />
@@ -248,7 +184,6 @@ async function confirm({ reason, caseNo }) {
         <button v-if="r.state === 'active'" class="mini-btn" @click="ask(r, 'disable')">停用</button>
         <button v-else class="mini-btn" @click="ask(r, 'enable')">启用</button>
         <button v-if="r.versions.length > 1" class="mini-btn" @click="ask(r, 'rollback')">回滚到上一版本</button>
-        <button class="mini-btn" @click="ask(r, 'sample')">抽查样本</button>
       </div>
 
       <div v-if="r.history.length" class="review-history">

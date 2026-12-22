@@ -2,62 +2,17 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import { useRouter } from 'vue-router'
-import {
-  teacherGroups,
-  groupChannelTypes,
-  pendingJoinRequests,
-} from '../../data/teacher.js'
+import { groupChannelTypes } from '../../data/teacher.js'
+import { forumBus } from '../../stores/forumBus.js'
 import { channelTypes, joinModes } from '../../data/dict.js'
-import {
-  teacherStore,
-  groupState,
-  updateGroup,
-  handleJoinRequest,
-  setGroupPostState,
-} from '../../stores/teacher.js'
 import { showToast } from '../../composables/useToast.js'
 import { useApiList } from '../../composables/useApiList.js'
 import { apiFetch } from '../../services/api.js'
 
-/**
- * 学习小组管理（设计书 §6.2）。
- *
- * §6.2 原文的能力清单有 10 项，这里按「能不能真做」分三档落地：
- *   A 档做实 —— 有交互、有状态流转（建改归档、频道、置顶、加入申请、标记已解决）
- *   B 档做界面 —— 结构 + 文案 + 状态标签（规则维护、违规处置、共同管理者）
- *   C 档标边界 —— 明确说明哪些操作教师做不到（跨小组、他人私有内容）
- *
- * §6.2 末尾的硬约束：
- *   「教师不得通过小组管理功能读取其他小组的私密内容，
- *     也不能在未获授权的情况下访问学生的私有案例或笔记。」
- * 所以这里只列当前教师自己的小组，不提供任何跨小组入口。
- */
-
 const router = useRouter()
-
-/**
- * 小组列表：后端优先。
- *
- * 后端不可达时退回静态示例数据；后端可达却 0 条时**不退回** ——
- * 那是「真的没有」，拿示例数据糊上去是在骗人。
- */
-const groupsApi = useApiList('/api/teacher/groups', { fallback: teacherGroups })
-
-/** 当前教师的小组（含运行时状态） */
-const groups = computed(() => {
-  const list = groupsApi.error.value ? groupsApi.fallbackItems() : groupsApi.items.value
-  return list.map((g) => groupState(g))
-})
-
-/**
- * 当前选中的小组。
- *
- * 初始 id 取**静态数据**的第一条 —— 后端数据要等请求回来才有，
- * 若初值取 groups.value[0]，那会儿还是空数组，active 就是 undefined，
- * 模板里读 active.rules 直接抛异常、整页白屏。
- * 兜底的空对象同理：宁可少显示，也不能让页面崩掉。
- */
-const activeId = ref(teacherGroups[0]?.id || '')
+const groupsApi = useApiList('/api/teacher/groups')
+const groups = groupsApi.items
+const activeId = ref('')
 const active = computed(
   () =>
     groups.value.find((g) => g.id === activeId.value) ||
@@ -90,54 +45,41 @@ const requests = ref([])
 const requestsError = ref('')
 
 /** 加入申请：按当前选中的小组取（路径依赖 activeId，所以不用 useApiList） */
+const pinnedList = ref([])
+const groupsError = groupsApi.error
+const editing = ref(null)
+let selection = 0
 async function loadRequests() {
-  const gid = active.value?.id
+  const gid = active.value.id
+  const revision = selection
   if (!gid) return
   try {
-    const data = await apiFetch(`/api/teacher/groups/${gid}/requests`)
-    requests.value = (data.items || []).map((r) => ({
-      ...r,
-      state: teacherStore.joinRequests[r.id]?.status || r.status,
-    }))
+    const data = await apiFetch(`/api/teacher/groups/${encodeURIComponent(gid)}/requests`)
+    if (revision !== selection) return
+    requests.value = data.items || []
     requestsError.value = ''
   } catch (err) {
+    if (revision !== selection) return
+    requests.value = []
     requestsError.value = err?.message || '加入申请加载失败'
-    requests.value = pendingJoinRequests
-      .filter((r) => r.groupId === gid)
-      .map((r) => ({ ...r, state: teacherStore.joinRequests[r.id]?.status || r.status }))
   }
 }
-
-/** 后端不可达的提示（模板里要能自动解包，所以用 computed） */
-const groupsError = computed(() => groupsApi.error.value)
-
-watch(() => active.value?.id, loadRequests)
-const pinnedList = ref([])
-
 async function loadPinnedNotices() {
-  const groupId = active.value?.id
-  if (!groupId || groupsApi.error.value) {
-    pinnedList.value = []
-    return
-  }
+  const gid = active.value.id
+  const revision = selection
+  if (!gid) return
   try {
-    const result = await apiFetch(`/api/forum/groups/${encodeURIComponent(groupId)}/notices`)
-    pinnedList.value = result.items || []
+    const data = await apiFetch(`/api/forum/groups/${encodeURIComponent(gid)}/notices`)
+    if (revision === selection) pinnedList.value = data.items || []
   } catch (error) {
+    if (revision !== selection) return
     pinnedList.value = []
     showToast(`小组公告读取失败：${error.message || '请稍后重试'}`)
   }
 }
 
-onMounted(async () => {
-  await groupsApi.load()
-  if (!groupsApi.error.value && groupsApi.items.value.length) {
-    activeId.value = groupsApi.items.value[0].id
-  }
-  loadRequests()
-  loadPinnedNotices()
-})
-watch(() => active.value?.id, loadPinnedNotices)
+onMounted(groupsApi.load)
+watch(() => forumBus.dataVersion, groupsApi.load)
 
 /* ---------- 频道结构（§5.2.3） ---------- */
 const channels = computed(() =>
@@ -155,9 +97,19 @@ const channels = computed(() =>
 
 /* ---------- 小组规则维护（B 档） ---------- */
 const ruleDraft = ref('')
-watch(() => active.value?.id, () => {
-  ruleDraft.value = (active.value?.rules || []).join('\n')
-}, { immediate: true })
+watch(() => active.value.id, (id) => {
+  selection++
+  activeId.value = id
+  if (editing.value?.id !== id) editing.value = null
+  requests.value = []
+  requestsError.value = ''
+  pinnedList.value = []
+  noticeTitle.value = ''
+  noticeBody.value = ''
+  ruleDraft.value = active.value.rules.join('\n')
+  loadRequests()
+  loadPinnedNotices()
+})
 async function saveRules() {
   const text = ruleDraft.value.trim()
   if (!text) {
@@ -171,7 +123,6 @@ async function saveRules() {
       body: { rules },
     })
     await groupsApi.load()
-    ruleDraft.value = ''
     showToast(`已保存 ${rules.length} 条小组规则。`)
   } catch (error) {
     showToast(`规则保存失败：${error.message || '请稍后重试'}`)
@@ -182,6 +133,7 @@ async function saveRules() {
 const noticeTitle = ref('')
 const noticeBody = ref('')
 async function publishPinned() {
+  const revision = selection
   const t = noticeTitle.value.trim()
   if (!t) {
     showToast('请先填写通知标题。')
@@ -192,6 +144,7 @@ async function publishPinned() {
       method: 'POST',
       body: { title: t, body: noticeBody.value.trim() },
     })
+    if (revision !== selection) return
     noticeTitle.value = ''
     noticeBody.value = ''
     await loadPinnedNotices()
@@ -201,26 +154,11 @@ async function publishPinned() {
   }
 }
 
-/* ---------- 小组内讨论处置（B 档：§5.2.6 三档删除） ---------- */
-/**
- * §5.2.6 原文：「删除内容应区分普通删除、隐藏待审核和永久删除；
- * 普通用户不应拥有绕开平台规则的永久清理能力。」
- * 所以教师只有前两档，没有永久删除。
- */
-const demoPosts = [
-  { id: 'GP-101', title: '串口通信偶发丢帧，有人遇到过吗？', author: '李同学', solved: false, state: 'normal' },
-  { id: 'GP-102', title: '分享一个不用 delay 的稳态滤波写法', author: '王同学', solved: true, state: 'normal' },
-  { id: 'GP-103', title: '（待核实）引用他人论文里的架构图', author: '周同学', solved: false, state: 'normal' },
-]
-const posts = computed(() =>
-  demoPosts.map((p) => ({ ...p, ...(teacherStore.groupPostStates[p.id] || {}) }))
-)
-
-/* ---------- 操作 ---------- */
 async function onToggleChannel(key) {
   const next = active.value.channels.map((channel) =>
     channel.key === key ? { ...channel, enabled: !channel.enabled } : channel
   )
+  if (!next.some(c => c.key === key)) next.push({ key, enabled: true })
   try {
     await apiFetch(`/api/forum/groups/${encodeURIComponent(active.value.id)}`, {
       method: 'PATCH',
@@ -248,65 +186,45 @@ async function onArchive(group) {
 }
 
 function onEditGroup(group) {
-  updateGroup(group.id, { title: group.title })
-  showToast('小组信息编辑为演示态：正式平台需要支持名称、简介、目标、标签、加入规则与频道结构的完整编辑。')
+  activeId.value = group.id
+  editing.value = { id: group.id, title: group.title, description: group.desc }
+}
+async function saveInfo() {
+  const draft = editing.value
+  if (!draft?.title.trim()) return
+  try {
+    await apiFetch(`/api/forum/groups/${encodeURIComponent(draft.id)}`, {
+      method: 'PATCH', body: { title: draft.title.trim(), description: draft.description.trim() },
+    })
+    if (editing.value === draft) editing.value = null
+    await groupsApi.load()
+    showToast('小组信息已保存。')
+  } catch (err) {
+    showToast(`保存失败：${err.message}`)
+  }
 }
 
-/**
- * 处理成员加入申请。
- *
- * 早前这里是「演示态」—— 只往浏览器内存写一条状态，刷新就没了，
- * 服务器上的申请还是 pending。批准加入是**高影响动作**（对方真的
- * 成了小组成员），所以必须落库、必须留审计。
- */
 async function onHandleRequest(req, approved) {
   try {
     const data = await apiFetch(`/api/teacher/groups/${req.groupId}/requests/${req.id}/handle`, {
       method: 'POST',
       body: { approved },
     })
-    /* 本地会话状态同步（让列表立刻反映结果） */
-    handleJoinRequest(req.id, approved)
-    /* 成员数变了 —— 重新拉一次小组列表 */
-    groupsApi.load()
-    /* 申请列表要重新拉：它是加载时的快照，
-       不同步的话列表里还显示着「通过/拒绝」按钮，
-       用户会以为没处理成功，又点一次 —— 后端会返回 409。 */
-    loadRequests()
+    await Promise.all([groupsApi.load(), loadRequests()])
     showToast(data.message || (approved ? `已通过 ${req.applicant} 的加入申请。` : `已拒绝 ${req.applicant} 的加入申请。`))
   } catch (err) {
     showToast(`处理失败：${err?.message || '后端不可达，申请未被处理'}`)
   }
 }
 
-function onPostAction(postId, state, reason) {
-  setGroupPostState(postId, state, reason)
-  showToast(
-    state === 'hidden'
-      ? '已隐藏待核实并记录原因与处理人。'
-      : '已标记为已解决并突出显示。'
-  )
-}
-
-function onAssignCoManager() {
-  showToast(
-    '共同管理员指定为演示态：正式平台需校验平台规则，并在指定后记录变更与生效时间。'
-  )
-}
 </script>
 
 <template>
   <section class="subpage">
 
-    <!-- 后端不可达时退回静态示例数据 —— 必须说清楚，否则用户以为看到的是真实数据 -->
-    <div v-if="groupsError" class="page-callout">
-      <AppIcon name="i-info" />
-      <div>
-        当前展示的是<strong>内置示例内容</strong> —— 后端未连接，读取失败：{{ groupsError }}。
-        启动本机后端后，本页会自动改为显示数据库中的真实内容。
-      </div>
+    <div v-if="groupsError" class="page-callout" role="alert">
+      读取失败：{{ groupsError }} <button class="mini-btn" @click="groupsApi.load">重试</button>
     </div>
-
     <div class="page-heading">
       <div>
         <div class="page-kicker">GROUP MANAGEMENT</div>
@@ -384,7 +302,13 @@ function onAssignCoManager() {
     </div>
 
     <!-- 小组详情 -->
-    <template v-if="active">
+    <template v-if="active.id">
+      <form v-if="editing && editing.id === active.id" class="page-panel" @submit.prevent="saveInfo">
+        <label>名称<input v-model="editing.title" class="page-input" required maxlength="255" /></label>
+        <label>简介<textarea v-model="editing.description" class="page-input" maxlength="4000" /></label>
+        <button class="solid-btn" :disabled="!editing.title.trim()">保存信息</button>
+        <button class="mini-btn" type="button" @click="editing = null">取消</button>
+      </form>
       <div class="page-section">
         <div class="page-panel">
           <div class="page-section-head">
@@ -430,18 +354,18 @@ function onAssignCoManager() {
               <p>{{ r.reason }}</p>
               <small>申请于 {{ r.appliedAt }}</small>
             </div>
-            <div v-if="r.state === 'pending'" class="page-actions">
+            <div v-if="r.status === 'pending'" class="page-actions">
               <button class="mini-btn" @click="onHandleRequest(r, true)">通过</button>
               <button class="mini-btn" @click="onHandleRequest(r, false)">拒绝</button>
             </div>
-            <span v-else class="page-badge" :class="r.state === 'approved' ? 'green' : 'gray'">
-              {{ r.state === 'approved' ? '已通过' : '已拒绝' }}
+            <span v-else class="page-badge" :class="r.status === 'approved' ? 'green' : 'gray'">
+              {{ r.status === 'approved' ? '已通过' : '已拒绝' }}
             </span>
           </div>
-          <div v-if="!requests.length" class="page-empty">该小组当前没有待处理的加入申请。</div>
+          <p v-if="requestsError" role="alert">{{ requestsError }}</p>
+          <div v-else-if="!requests.length" class="page-empty">该小组当前没有待处理的加入申请。</div>
         </div>
       </div>
-    </template>
 
     <!-- 频道结构（§5.2.3）：6 类频道在窄栏里 2 列排会挤成一团，单独占一整行放 3 列 -->
     <div class="page-section">
@@ -512,7 +436,7 @@ function onAssignCoManager() {
           <div v-for="n in pinnedList" :key="n.id" class="page-list-row">
             <span class="page-list-icon"><AppIcon name="i-bellring" /></span>
             <div class="page-list-content">
-              <strong>{{ n.title }}</strong>
+              <strong>{{ n.title }}</strong><p>{{ n.body }}</p>
               <small>置顶于 {{ (n.published_at || '').slice(0, 10) || '刚刚' }}</small>
             </div>
             <span class="page-badge amber">置顶</span>
@@ -541,49 +465,6 @@ function onAssignCoManager() {
       </div>
     </div>
 
-    <!-- 讨论查看与处理（B 档：§5.2.6） -->
-    <div class="page-section">
-      <div class="page-panel">
-        <div class="page-section-head">
-          <div>
-            <h2>小组讨论</h2>
-            <p>
-              删除内容区分普通删除、隐藏待审核和永久删除；
-              教师没有绕开平台规则的永久清理能力。
-            </p>
-          </div>
-          <button class="mini-btn" @click="onAssignCoManager">指定共同管理者</button>
-        </div>
-
-        <div v-for="p in posts" :key="p.id" class="page-list-row">
-          <span class="page-list-icon"><AppIcon name="i-message" /></span>
-          <div class="page-list-content">
-            <strong>{{ p.title }}</strong>
-            <small>作者：{{ p.author }}</small>
-            <div class="admin-item-meta">
-              <span v-if="p.state === 'hidden'" class="admin-item-chip high">已隐藏待核实</span>
-              <span v-if="p.solved" class="admin-item-chip green">已解决 · 最佳答案</span>
-            </div>
-            <p v-if="p.reason" class="mt-9">处理说明：{{ p.reason }} · {{ p.at }}</p>
-          </div>
-          <div class="page-actions">
-            <button
-              v-if="p.state !== 'hidden'"
-              class="mini-btn"
-              @click="onPostAction(p.id, 'hidden', '涉及争议，暂时下线等待核实')"
-            >
-              隐藏待核实
-            </button>
-            <button
-              v-if="!p.solved"
-              class="mini-btn"
-              @click="onPostAction(p.id, 'solved', '问题已解决并标记最佳答案')"
-            >
-              标记已解决
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
+    </template>
   </section>
 </template>

@@ -1,18 +1,16 @@
 <script setup>
-import { onMounted, ref, computed } from 'vue'
+import { onMounted, ref, computed, watch } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import EmptyState from '../components/EmptyState.vue'
-import RelatedBlock from '../components/RelatedBlock.vue'
-import { noteFilters, notes } from '../data/pages.js'
-import { demoStore } from '../stores/demo.js'
+import { noteFilters } from '../data/pages.js'
 import { showToast } from '../composables/useToast.js'
 import { openCreateForm } from '../composables/useModal.js'
 import { createSchemas } from '../data/createSchemas.js'
 import { useApiList } from '../composables/useApiList.js'
-import { mapResourceCard, mergeByTitle } from '../services/resourceCard.js'
+import { mapResourceCard } from '../services/resourceCard.js'
 import { apiFetch } from '../services/api.js'
 import { authStore } from '../stores/auth.js'
-import { AGENT_KEYS, runAgent } from '../services/agentRuntime.js'
+import { readResource, resourceRevision, submitRevision } from '../services/resourceActions.js'
 
 const category = ref('all')
 const query = ref('')
@@ -27,32 +25,27 @@ const noteStatuses = {
   pending: '审核中', review: '审核中', removed: '已拒绝', archived: '已归档',
 }
 
-const visibilityLabels = { personal: '仅自己可见', campus: '校内可见', public: '公开可见' }
-const categoryLabels = { programming: '编程基础', hardware: '硬件与嵌入式', practice: '项目复盘', ai: '人工智能', other: '其他' }
-
-/**
- * 从后端读列表。
- *
- * 后端不可达（静态站点访问不到本机 8000 端口）时退回前端自带的静态数据，
- * 并在界面上说明「当前展示的是内置示例内容」——
- * 不能让用户以为看到的是真实数据。
- */
+const savedError = ref('')
+const savedBusy = ref(false)
 const {
   items: backendItems,
   error: listError,
   loading: listLoading,
   load: loadList,
-} = useApiList('/api/resources?resource_type=platform_note&scope=published', { fallback: notes })
+} = useApiList('/api/resources?resource_type=platform_note&scope=published')
 
 async function loadSaved() {
+  if (!authStore.loggedIn) return
+  savedBusy.value = true
   try {
     const result = await apiFetch('/api/resources/saved')
     savedNotes.value = result.items || []
     savedResourceIds.value = new Set(savedNotes.value.map((item) => item.resource_id))
-  } catch (_) {
-    // 收藏按钮按单条请求处理错误；页面不把本地 demo 收藏冒充为服务器收藏。
-    savedResourceIds.value = new Set()
-    savedNotes.value = []
+    savedError.value = ''
+  } catch (error) {
+    savedError.value = error.message
+  } finally {
+    savedBusy.value = false
   }
 }
 
@@ -67,43 +60,12 @@ async function loadMine() {
   }
 }
 
-onMounted(() => {
-  loadList()
-  loadSaved()
-  loadMine()
-})
-
-const allNotes = computed(() => {
-  const local = [
-    ...demoStore.notes.map((n) => ({
-      id: `local-${n.title}`,
-      category: n.category || 'other',
-      badges: [['blue', '学习笔记'], [null, visibilityLabels[n.visibility] || '范围待设置']],
-      demoLabel: '本地新建',
-      title: n.title,
-      desc: n.content,
-      tags: [categoryLabels[n.category] || '其他'],
-      metas: ['作者：当前演示用户', `来源：${n.source || '未填写'}`],
-      detailItem: null,
-      keywords: `${n.title} ${n.content} ${n.category || ''} ${n.source || ''}`,
-      isLocal: true,
-    })),
-  ]
-  /**
-   * 后端优先。
-   *
-   * - 后端可达 → 显示后端内容 + 本地新建（按标题去重）
-   * - 后端不可达 → 退回静态示例数据，并在界面上标注
-   *
-   * 静态数据本身已经由种子导入数据库，所以后端可达时**不能再拼一遍** ——
-   * 那会让同一条内容出现两次。
-   */
-  if (listError.value) return [...local, ...notes]
-  return mergeByTitle(
-    backendItems.value.map((card) => mapResourceCard(card, 'note')),
-    local,
-  )
-})
+function refreshNotes() {
+  return Promise.all([loadMine(), loadList(), loadSaved()])
+}
+onMounted(refreshNotes)
+watch(resourceRevision, refreshNotes)
+const allNotes = computed(() => backendItems.value.map(card => mapResourceCard(card, 'note')))
 
 const visible = computed(() => {
   const q = query.value.trim().toLowerCase()
@@ -115,25 +77,19 @@ const visible = computed(() => {
 })
 
 async function onSave(note) {
-  if (!note.resourceId) {
-    showToast('示例笔记不能加入账号收藏，请收藏已连接数据库的内容。')
-    return
-  }
+  if (savedBusy.value || savedError.value) return
+  savedBusy.value = true
   const wasSaved = savedResourceIds.value.has(note.resourceId)
   try {
     await apiFetch(`/api/resources/saved/${encodeURIComponent(note.resourceId)}`, {
       method: wasSaved ? 'DELETE' : 'PUT',
     })
-    const next = new Set(savedResourceIds.value)
-    if (wasSaved) next.delete(note.resourceId)
-    else next.add(note.resourceId)
-    savedResourceIds.value = next
-    savedNotes.value = wasSaved
-      ? savedNotes.value.filter((item) => item.resource_id !== note.resourceId)
-      : [...savedNotes.value, { resource_id: note.resourceId, title: note.title, summary: note.desc }]
+    await loadSaved()
     showToast(wasSaved ? '已取消收藏。' : '已收藏，可在其他设备查看。')
   } catch (error) {
     showToast(`收藏操作失败：${error.message || '请稍后重试'}`)
+  } finally {
+    savedBusy.value = false
   }
 }
 
@@ -146,11 +102,11 @@ function editNote(note) {
     visibility: note.visibility || 'campus',
     license_code: note.license_code || 'all_rights_reserved',
     source_note: note.source_note || '',
-    tags: Array.isArray(note.tags) ? [...note.tags] : [],
+    version: note.version,
   }
 }
 
-async function saveNote() {
+async function saveNote(draftOnly = false) {
   if (!editingNote.value || savingNote.value) return
   savingNote.value = true
   try {
@@ -164,26 +120,27 @@ async function saveNote() {
         visibility: note.visibility,
         license_code: note.license_code,
         source_note: note.source_note.trim() || null,
-        tags: note.tags,
+        base_version: note.version,
       },
     })
-    const result = await runAgent(AGENT_KEYS.moderation, {
-      content_type: 'platform_note',
-      content_id: updated.resource_id,
-      content_version: updated.version,
-      snapshot: {
-        title: updated.title, summary: updated.summary || '',
-        body: updated.body || '', source_note: updated.source_note || '',
-      },
-    })
+    const message = draftOnly ? '草稿已保存，尚未送审。' : await submitRevision(updated)
     editingNote.value = null
-    await Promise.all([loadMine(), loadList()])
-    showToast(result?.data?.case_id
-      ? `笔记已保存为新版本并重新提交审核（案件 ${result.data.case_id}）。`
-      : '笔记已保存为新版本并重新提交审核。')
+    await refreshNotes()
+    showToast(message)
   } catch (error) {
-    showToast(`笔记保存或送审失败：${error.message || '请稍后重试'}。内容仍为草稿，可再次编辑提交。`)
-    await loadMine()
+    showToast(`保存失败：${error.message}。输入已保留。`)
+  } finally {
+    savingNote.value = false
+  }
+}
+
+async function retrySubmit(note) {
+  if (savingNote.value) return
+  savingNote.value = true
+  try {
+    const message = await submitRevision(note)
+    await refreshNotes()
+    showToast(message)
   } finally {
     savingNote.value = false
   }
@@ -192,7 +149,7 @@ async function saveNote() {
 async function withdrawNote(note) {
   try {
     await apiFetch(`/api/resources/${encodeURIComponent(note.resource_id)}/withdraw`, { method: 'POST' })
-    await Promise.all([loadMine(), loadList()])
+    await refreshNotes()
     showToast('笔记已下架。')
   } catch (error) {
     showToast(`笔记下架失败：${error.message || '请稍后重试'}`)
@@ -230,16 +187,10 @@ function openCreateNote(event) {
 
     <div class="page-callout">
       <AppIcon name="i-info" />
-      <div>发布内容时请注明引用来源，并选择明确的可见范围。原型中的笔记为演示内容；正式平台应显示作者、更新时间、引用来源和内容使用许可。</div>
+      <div>发布内容时请注明引用来源，并选择明确的可见范围。草稿仅供本人继续编辑，送审通过后按所选范围展示。</div>
     </div>
-
-    <!-- 后端不可达时退回静态示例数据 —— 必须说清楚，否则用户以为看到的是真实数据 -->
-    <div v-if="listError" class="page-callout">
-      <AppIcon name="i-info" />
-      <div>
-        当前展示的是<strong>内置示例内容</strong> —— 后端未连接，读取失败：{{ listError }}。
-        启动本机后端后，本页会自动改为显示数据库中的真实内容。
-      </div>
+    <div v-if="listError" class="page-callout" role="alert">
+      笔记加载失败：{{ listError }} <button class="mini-btn" @click="loadList">重试</button>
     </div>
 
     <div class="page-toolbar">
@@ -284,7 +235,8 @@ function openCreateNote(event) {
           </div>
         </div>
         <div class="page-actions">
-          <button class="mini-btn" @click="editNote(note)">编辑并重新审核</button>
+          <button v-if="note.status === 'draft'" class="mini-btn" :disabled="savingNote" @click="retrySubmit(note)">提交当前草稿</button>
+          <button v-if="['draft','returned','published','hidden','review','pending'].includes(note.status)" class="mini-btn" :disabled="savingNote" @click="editNote(note)">编辑并重新审核</button>
           <button v-if="note.status === 'published'" class="mini-btn" @click="withdrawNote(note)">下架</button>
         </div>
       </div>
@@ -298,13 +250,14 @@ function openCreateNote(event) {
         </div>
         <button class="mini-btn" @click="loadSaved">刷新</button>
       </div>
-      <div v-if="!savedNotes.length" class="page-empty">还没有收藏可见的学习笔记。</div>
+      <p v-if="savedError" role="alert">收藏读取失败：{{ savedError }}，请刷新。</p>
+      <div v-else-if="!savedBusy && !savedNotes.length" class="page-empty">还没有收藏可见的学习笔记。</div>
       <div v-for="item in savedNotes" :key="item.resource_id" class="page-list-row">
         <div class="page-list-content">
-          <strong>{{ item.title }}</strong>
+          <button class="text-link" @click="readResource(item.resource_id, $event)">{{ item.title }}</button>
           <p>{{ item.summary || '尚未填写摘要。' }}</p>
         </div>
-        <button class="mini-btn" @click="onSave({ resourceId: item.resource_id, title: item.title })">取消收藏</button>
+        <button class="mini-btn" :disabled="savedBusy || !!savedError" @click="onSave({ resourceId: item.resource_id, title: item.title })">取消收藏</button>
       </div>
     </div>
 
@@ -312,9 +265,9 @@ function openCreateNote(event) {
       <div class="page-section-head">
         <div>
           <h2>编辑笔记</h2>
-          <p>保存后笔记进入审核队列；审核服务不可用时会保留为草稿。</p>
+          <p>仅保存草稿不会送审。保存已发布笔记的修改后，原内容将停止展示。</p>
         </div>
-        <button class="mini-btn" @click="editingNote = null">取消</button>
+        <button class="mini-btn" :disabled="savingNote" @click="editingNote = null">取消</button>
       </div>
       <div class="form-row">
         <label for="editNoteTitle">标题</label>
@@ -353,7 +306,8 @@ function openCreateNote(event) {
         <label for="editNoteSource">引用来源</label>
         <input id="editNoteSource" v-model="editingNote.source_note" maxlength="255" />
       </div>
-      <button class="solid-btn" :disabled="savingNote" @click="saveNote">
+      <button class="outline-btn" :disabled="savingNote" @click="saveNote(true)">仅保存草稿</button>
+      <button class="solid-btn" :disabled="savingNote" @click="saveNote(false)">
         {{ savingNote ? '保存并提交中…' : '保存并重新提交审核' }}
       </button>
     </div>
@@ -378,19 +332,16 @@ function openCreateNote(event) {
           <span v-for="m in n.metas" :key="m">{{ m }}</span>
         </div>
         <div class="page-card-footer">
-          <button v-if="n.detailItem" class="open-card" :data-item="n.detailItem">阅读详情</button>
-          <button v-else class="mini-btn" :data-page-item="n.title">阅读详情</button>
-          <button class="mini-btn" @click="onSave(n)">
+          <button class="open-card" @click="readResource(n.resourceId, $event)">阅读详情</button>
+          <button v-if="authStore.loggedIn" class="mini-btn" :disabled="savedBusy || !!savedError" @click="onSave(n)">
             {{ savedResourceIds.has(n.resourceId) ? '已收藏' : '收藏' }}
           </button>
         </div>
 
-        <!-- 相关内容（设计书 §9.3）：笔记↔笔记、笔记↔案例 等关联 -->
-        <RelatedBlock :title="n.title" :limit="3" heading="相关笔记与案例" />
       </article>
 
       <EmptyState
-        v-if="!visible.length"
+        v-if="!listError && !listLoading && !visible.length"
         icon="i-book"
         message="没有找到匹配的学习笔记"
         hint="可尝试更短的关键词、切换到「全部」分类，或发布一篇你自己的笔记。"

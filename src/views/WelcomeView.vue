@@ -34,8 +34,8 @@ const features = [
 const steps = [
   {
     step: '01',
-    title: '注册账号',
-    desc: '用校园邮箱、学号或用户名创建账号，填写所在院系与显示名称。',
+    title: '开通账号',
+    desc: '请联系管理员核验校园身份，使用已开通的账号登录。',
     icon: 'i-users',
   },
   {
@@ -81,12 +81,12 @@ function enterPlatform() {
             开始探索 <AppIcon name="i-arrow" />
           </button>
           <button class="outline-btn" type="button" @click="router.push({ name: 'login' })">
-            <AppIcon name="i-users" /> 登录 / 注册账号
+            <AppIcon name="i-users" /> 账号登录
           </button>
         </div>
         <div class="welcome-trust-note">
           <AppIcon name="i-shield" />
-          <span>以课程与实践为中心组织资源。内容展示不等于转载许可；正式校园身份认证与账号服务将在后续接入。</span>
+          <span>以课程与实践为中心组织资源。内容展示不等于转载许可；试点期间仅限获准账号访问校内资料。</span>
         </div>
       </div>
 
@@ -181,7 +181,7 @@ function enterPlatform() {
     </ol>
     <div class="welcome-steps-cta">
       <button class="solid-btn" type="button" @click="router.push({ name: 'login' })">
-        注册账号开始使用 <AppIcon name="i-arrow" />
+        开通账号开始使用 <AppIcon name="i-arrow" />
       </button>
       <button class="text-link" type="button" @click="enterPlatform">
         先随便逛逛 <AppIcon name="i-arrow" />

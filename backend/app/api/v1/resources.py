@@ -9,10 +9,11 @@ from datetime import date, datetime
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic_core import PydanticCustomError
 from sqlalchemy import select
 
+from app.core.config import get_settings
 from app.api.deps import CurrentUser, DbSession, RequiredUser
 from app.core.errors import PermissionDenied
 from app.services import resource_service as svc
@@ -142,13 +143,15 @@ class ResourceCreate(BaseModel):
 
 
 class NoteUpdate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    base_version: int | None = Field(default=None, ge=1)
     title: str = Field(min_length=1, max_length=255)
     summary: str = Field(default="", max_length=8000)
-    body: str = Field(min_length=1, max_length=100000)
+    body: str = Field(min_length=1, max_length=15000)
     visibility: str = "campus"
     license_code: str = "all_rights_reserved"
     source_note: str | None = Field(default=None, max_length=255)
-    tags: list[str] = Field(default_factory=list)
+    tags: list[str] | None = None
 
     @field_validator("license_code")
     @classmethod
@@ -262,13 +265,18 @@ def update_note(
     import uuid
 
     from app.models.resources import Resource, ResourceNote, ResourceTag, Tag
-    from app.services.permission_service import assert_can_publish
+    from app.services.permission_service import assert_can_publish, require_permission
 
-    resource = db.get(Resource, resource_id)
+    require_permission(ctx, "resource:write")
+    resource = db.get(Resource, resource_id, with_for_update=True, populate_existing=True)
     if resource is None or resource.author_id != ctx.user_id:
         raise HTTPException(status_code=404, detail="笔记不存在")
-    if resource.resource_type != "platform_note" or resource.status in {"removed", "deleted", "archived"}:
+    if resource.resource_type != "platform_note" or resource.status not in {
+        "draft", "published", "returned", "hidden", "review", "pending"
+    }:
         raise HTTPException(status_code=409, detail="该笔记当前状态不允许编辑")
+    if payload.base_version is not None and resource.version != payload.base_version:
+        raise HTTPException(status_code=409, detail="笔记已更新，请保留输入并重新读取最新版本")
     assert_can_publish(db, ctx)
     if payload.visibility not in {"private", "campus", "public", "members"}:
         raise HTTPException(status_code=422, detail="可见范围不合法")
@@ -282,14 +290,18 @@ def update_note(
     resource.source_note = payload.source_note
     resource.version += 1
     resource.status = "draft"
-    resource.ft_search_text = f"{resource.title} {resource.summary} {' '.join(payload.tags)}"
+    resource.content_hash = None
+    resource.published_at = None
+    names = payload.tags if payload.tags is not None else [t.tag.name for t in resource.tags]
+    resource.ft_search_text = f"{resource.title} {resource.summary} {' '.join(names)}"
     if resource.note is None:
         db.add(ResourceNote(resource_id=resource.id, body=payload.body))
     else:
         resource.note.body = payload.body
 
-    db.query(ResourceTag).filter(ResourceTag.resource_id == resource.id).delete()
-    for name in dict.fromkeys(tag.strip() for tag in payload.tags if tag.strip()):
+    if payload.tags is not None:
+        db.query(ResourceTag).filter(ResourceTag.resource_id == resource.id).delete()
+    for name in dict.fromkeys(tag.strip() for tag in (payload.tags or []) if tag.strip()):
         tag = db.query(Tag).filter(Tag.name == name, Tag.tag_group == "tech").first()
         if tag is None:
             tag = Tag(id=f"tag_{uuid.uuid4().hex[:8]}", name=name, tag_group="tech", status="active")
@@ -308,12 +320,14 @@ def withdraw_note(resource_id: str, ctx: RequiredUser, db: DbSession) -> dict[st
     """作者主动下架自己已发布的笔记。"""
     from app.models.resources import Resource
 
-    resource = db.get(Resource, resource_id)
+    resource = db.get(Resource, resource_id, with_for_update=True, populate_existing=True)
     if resource is None or resource.author_id != ctx.user_id:
         raise HTTPException(status_code=404, detail="笔记不存在")
     if resource.resource_type != "platform_note" or resource.status != "published":
         raise HTTPException(status_code=409, detail="只有已发布笔记可以下架")
     resource.status = "hidden"
+    resource.version += 1
+    resource.content_hash = None
     db.commit()
     return {"resource_id": resource_id, "status": resource.status}
 
@@ -352,6 +366,16 @@ def create_resource(
     # 连「校级官方通知」都发得出来。权限码定义了、挂在角色上，
     # 却没有一个调用点，整套码等于装饰品。
     require_permission(ctx, "resource:write")
+    if not get_settings().local_mode and payload.resource_type in {"competition", "project_case"}:
+        raise HTTPException(status_code=403, detail="试点暂不开放案例与竞赛投稿。")
+    if payload.visibility not in {"private", "campus", "public", "members"}:
+        raise HTTPException(status_code=422, detail="可见范围不合法")
+    if payload.resource_type == "official_notice" and not ctx.is_admin:
+        raise HTTPException(status_code=403, detail="校级通知只能由平台管理员创建")
+    if payload.resource_type in {"platform_note", "official_notice"} and (
+        not payload.title.strip() or not payload.body.strip() or len(payload.body) > 15000
+    ):
+        raise HTTPException(status_code=422, detail="请填写标题和正文，正文不得超过 15000 字")
     if payload.category_id:
         category = db.get(Category, payload.category_id)
         # 历史客户端可能仍发送尚未迁移到 categories 表的稳定分类码；
@@ -440,7 +464,7 @@ def create_resource(
             )
         )
 
-    for tag_name in payload.tags:
+    for tag_name in dict.fromkeys(t.strip() for t in payload.tags if t.strip()):
         tag = db.query(Tag).filter(Tag.name == tag_name, Tag.tag_group == "tech").first()
         if tag is None:
             tag = Tag(

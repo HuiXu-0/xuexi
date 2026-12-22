@@ -3,7 +3,6 @@ import { ref, computed, onMounted } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import AgentSlot from '../components/AgentSlot.vue'
 import { plannerLevels, plannerHours, plannerDurations, plannerPrinciples } from '../data/pages.js'
-import { demoStore } from '../stores/demo.js'
 import { apiFetch } from '../services/api.js'
 import { AGENT_KEYS, AGENT_STATUS, runAgent } from '../services/agentRuntime.js'
 import { openCustomDetail } from '../composables/useModal.js'
@@ -42,77 +41,30 @@ function toggleSkill(skillId) {
   else selectedSkillIds.value.push(skillId)
 }
 
+const loadError = ref('')
+const readingPlans = ref(true)
 async function loadPlannerData() {
+  readingPlans.value = true
+  loadError.value = ''
   try {
     const [skillList, planRes] = await Promise.all([
-      apiFetch('/api/learning/skills', { auth: false, timeout: 4000 }).catch(() => []),
-      apiFetch('/api/learning/plans', { timeout: 4000 }).catch(() => ({ items: [] })),
+      apiFetch('/api/learning/skills', { auth: false, timeout: 4000 }),
+      apiFetch('/api/learning/plans', { timeout: 4000 }),
     ])
     skills.value = Array.isArray(skillList) ? skillList : []
     savedPlans.value = planRes?.items || []
     activePlan.value =
       savedPlans.value.find((p) => p.status === 'active') || savedPlans.value[0] || null
-  } catch (_) {}
+  } catch (error) {
+    loadError.value = error?.message || '规划数据读取失败'
+  } finally {
+    readingPlans.value = false
+  }
 }
 
 onMounted(loadPlannerData)
 
-function buildLocalFallbackDraft(g) {
-  const phases = [
-    {
-      title: '目标拆解与基础盘点',
-      objective: `确认“${g}”需要的基础知识和最终产出。当前基础：${level.value}。先列出已有能力与缺口。`,
-    },
-    {
-      title: '学习核心知识',
-      objective: `每周约 ${hours.value} 小时，按主题分段学习并整理笔记；每一阶段都记录来源与尚未解决的问题。`,
-    },
-    {
-      title: '完成一个小型实践',
-      objective: '选择规模可控的练习或原型，记录环境、实现步骤、结果和失败尝试，避免只看教程不动手。',
-    },
-    {
-      title: '复盘并调整计划',
-      objective: difficulty.value.trim()
-        ? `用可观察的产出检查进度，优先针对困难（${difficulty.value.trim()}）调整后续任务。`
-        : '用可观察的产出检查进度，再调整后续任务。若发现计划过重，可减少任务或延长周期。',
-    },
-  ]
-
-  return {
-    source: 'local',
-    generatedBy: 'local_fallback',
-    goal: g,
-    goalId: '',
-    hours: hours.value,
-    duration: duration.value,
-    warnings: ['后端服务当前不可用，已按本地规则生成示意草案（未保存）。'],
-    validationErrors: [],
-    draft: {
-      assumptions: [
-        {
-          id: 'a_local',
-          text: `后端未连接，暂按每周 ${hours.value} 小时、共 ${duration.value} 周做结构示意。`,
-          editable: true,
-        },
-      ],
-      stages: phases.slice(0, stepCount.value).map((p, i) => ({
-        stage_id: `local_${i + 1}`,
-        sequence: i + 1,
-        title: p.title,
-        objective: p.objective,
-        tasks: [],
-      })),
-      coverage: { missing_resources: [] },
-    },
-  }
-}
-
 async function generate() {
-  if (!demoStore.agentState.planner) {
-    showToast('学习规划 Agent 当前在设置中处于停用状态。')
-    return
-  }
   const g = goal.value.trim()
   if (!g) {
     showToast('先填写学习目标。')
@@ -139,8 +91,8 @@ async function generate() {
     })
 
     if (envelope.status === AGENT_STATUS.SAFE_FALLBACK || envelope.data?.fallback) {
-      output.value = buildLocalFallbackDraft(g)
-      showToast('规划服务暂不可用，已切到本地示例草案。')
+      output.value = null
+      showToast('规划服务暂不可用，未生成草案。已有计划不受影响。')
     } else {
       output.value = {
         source: 'remote',
@@ -160,8 +112,8 @@ async function generate() {
       )
     }
   } catch (err) {
-    output.value = buildLocalFallbackDraft(g)
-    showToast(err?.message || '后端不可达，已按本地示例生成草案。')
+    output.value = null
+    showToast(err?.message || '未能生成草案，请稍后重试。')
   } finally {
     loading.value = false
     requestAnimationFrame(() => {
@@ -172,7 +124,7 @@ async function generate() {
 
 async function confirmDraft() {
   if (!output.value || output.value.source !== 'remote' || !output.value.goalId) {
-    showToast('本地示例草案不能保存到后端数据库。')
+    showToast('请先生成有效草案。')
     return
   }
   confirming.value = true
@@ -251,9 +203,8 @@ function reset() {
         <p>根据学习目标、当前基础、可投入时间和期望周期组织阶段计划，并关联平台中已有的真实资源。</p>
       </div>
       <div class="page-heading-actions">
-        <span class="page-badge" :class="savedPlans.length || skills.length ? 'green' : 'amber'">
-          {{ savedPlans.length || skills.length ? '已连接后端规划服务' : '后端未连接时自动切到本地示例' }}
-        </span>
+        <span v-if="readingPlans" role="status">读取中…</span>
+        <span v-else-if="loadError" role="alert">{{ loadError }} <button class="mini-btn" @click="loadPlannerData">重试</button></span>
       </div>
     </div>
 
@@ -358,15 +309,7 @@ function reset() {
           <h2>待确认的学习计划草案</h2>
           <p>目标：{{ output.goal }} · 周期：{{ output.duration }} 周 · 每周约 {{ output.hours }} 小时</p>
         </div>
-        <span class="page-badge" :class="output.source === 'remote' ? 'green' : 'amber'">
-          {{
-            output.source === 'remote'
-              ? output.generatedBy === 'llm'
-                ? '模型规划 + 服务端校验'
-                : '知识本体规则规划'
-              : '本地示例草案'
-          }}
-        </span>
+        <span class="page-badge green">{{ output.generatedBy === 'llm' ? '模型规划 + 服务端校验' : '知识本体规则规划' }}</span>
       </div>
 
       <div v-if="output.warnings?.length" class="page-callout">

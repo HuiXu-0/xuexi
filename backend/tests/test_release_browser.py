@@ -20,7 +20,9 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def test_release_journeys(db, seeded, tmp_path):
+def test_release_journeys(db, seeded, tmp_path, monkeypatch):
+    from app.services import agent_llm
+    monkeypatch.setattr(agent_llm, "analyze_content", lambda *a, **kw: {"recommendation": "review"})
     group = ForumGroup(id="lab", name="电路研习组", creator_id="u_teacher", member_count=1)
     db.add_all([
         group,
@@ -52,6 +54,13 @@ def test_release_journeys(db, seeded, tmp_path):
         ResourceTag(resource_id="note", tag_id="b"),
         ModerationRuleVersion(id="length-v1", rule_id="length", version=1, body="limit = 20000"),
     ])
+    db.add(Resource(id="reviewable", title="实验读数复核", resource_type="platform_note",
+                    status="review", visibility="campus", author_id="u_student"))
+    db.flush()
+    db.add(ResourceNote(resource_id="reviewable", body="复核后的电压记录"))
+    db.add(ModerationCase(id="review-note", content_type="platform_note", content_id="reviewable",
+                          status="pending_human_review", submitter_id="u_student", content_version=1,
+                          snapshot=json.dumps({"title": "实验读数复核", "body": "复核后的电压记录"})))
     db.commit()
     report = tmp_path / "observations.json"
     run_browser("verify-release.mjs", seeded, str(report))
@@ -60,9 +69,18 @@ def test_release_journeys(db, seeded, tmp_path):
     profile = db.get(LearningProfile, "u_student")
     assert json.loads(profile.preferences)["weekly_minutes"] == 120
     assert json.loads(profile.basics)["direction"] == "电路设计"
+    assert db.get(Resource, "reviewable").status == "published"
+    assert db.get(ModerationCase, "review-note").status == "approved"
     assert db.get(Resource, "mine").status == "draft"
     assert db.get(ResourceNote, "mine").body == "修改后的课堂笔记"
     assert db.scalar(select(ModerationCase.id).where(ModerationCase.content_id == "mine")) is None
+    saved = db.scalars(select(Resource).where(Resource.title == "独立存稿实验")).one()
+    assert saved.version == 2 and saved.status == "review"
+    assert db.get(ResourceNote, saved.id).body == "重新编辑后保留的正文"
+    case = db.scalars(select(ModerationCase).where(ModerationCase.content_id == saved.id)).one()
+    assert case.content_version == 2 and case.status == "pending_human_review"
+    notice = db.scalars(select(Resource).where(Resource.title == "内测通知草稿")).one()
+    assert notice.status == "draft" and notice.notice.body == "只在测试库使用"
     assert db.scalar(select(ForumJoinRequest.status).where(
         ForumJoinRequest.applicant_id == "u_student", ForumJoinRequest.group_id == "lab"
     )) == "approved"

@@ -60,6 +60,7 @@ def build_resource_card(
     card: dict[str, Any] = {
         "resource_id": resource.id,
         "resource_type": resource.resource_type,
+        "category_id": resource.category_id,
         "title": resource.title,
         "summary": resource.summary or "",
         "tags": tags,
@@ -87,6 +88,7 @@ def build_resource_card(
         card["url"] = resource.external.url
         card["source_platform"] = resource.external.source_platform
     if resource.competition is not None:
+        card["url"] = resource.competition.official_url
         card["organizer"] = resource.competition.organizer
         card["registration_start"] = (
             resource.competition.registration_start.isoformat()

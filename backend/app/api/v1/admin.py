@@ -114,7 +114,7 @@ def account_action(
                 role_code=payload.role_code,
                 granted_by=ctx.user_id,
             )
-            db.commit()
+            db.flush()
             audit_service.record_audit(
                 db,
                 actor_type="user",
@@ -173,7 +173,7 @@ def account_action(
             result = reg.revoke_base_role(
                 db, user_id=user_id, role_code=payload.role_code
             )
-            db.commit()
+            db.flush()
             audit_service.record_audit(
                 db,
                 actor_type="user",
@@ -225,7 +225,7 @@ def account_action(
     else:
         raise HTTPException(status_code=422, detail=f"不支持的操作：{action}")
 
-    db.commit()
+    db.flush()
 
     audit_service.record_audit(
         db,

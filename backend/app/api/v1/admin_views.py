@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.api.deps import DbSession, RequiredUser
 from app.api.v1.feedback import feedback_kind
 from app.models.agent_ops import AgentConfig, AgentFeedback, AgentRun
@@ -155,6 +156,8 @@ def list_notices(
         items.append(
             {
                 "notice_id": res.id,
+                "version": res.version,
+                "visibility": res.visibility,
                 "title": res.title,
                 "summary": res.summary or "",
                 "body": notice.body or "",
@@ -558,7 +561,7 @@ class RuleUpdate(BaseModel):
 def update_rule(rule_id: str, payload: RuleUpdate, ctx: RequiredUser, db: DbSession) -> dict[str, Any]:
     """保存审核规则版本、启停或从历史版本回滚。"""
     _require_admin(ctx)
-    rule = db.get(ModerationRule, rule_id)
+    rule = db.get(ModerationRule, rule_id, with_for_update=True)
     if rule is None:
         raise HTTPException(status_code=404, detail="审核规则不存在")
     reason = payload.reason.strip()
@@ -590,7 +593,7 @@ def update_rule(rule_id: str, payload: RuleUpdate, ctx: RequiredUser, db: DbSess
 
     if payload.enabled is not None:
         rule.enabled = payload.enabled
-    db.commit()
+    db.flush()
     record_audit(
         db, actor_type="user", actor_id=ctx.user_id, action="moderation.rule_update",
         target_type="moderation_rule", target_id=rule_id, reason=reason,
@@ -729,6 +732,8 @@ def update_taxonomy(
 ) -> dict[str, Any]:
     """维护真实资源分类与标签，并明确处理既有引用。"""
     _require_admin(ctx)
+    if not get_settings().local_mode:
+        raise HTTPException(status_code=403, detail="试点期间暂不开放批量迁移。")
     reason = payload.reason.strip()
     if not reason:
         raise HTTPException(status_code=422, detail="请填写配置变更理由")
@@ -769,7 +774,7 @@ def update_taxonomy(
             if not payload.target_id:
                 raise HTTPException(status_code=422, detail="停用标签前请指定合并目标")
             target = db.get(Tag, payload.target_id)
-            if target is None or target.id == row.id or target.tag_group != row.tag_group:
+            if target is None or target.id == row.id or target.status != "active" or target.tag_group != row.tag_group:
                 raise HTTPException(status_code=422, detail="合并目标标签不合法")
             links = db.execute(
                 select(ResourceTag).where(ResourceTag.tag_id == row.id)
@@ -785,7 +790,7 @@ def update_taxonomy(
     else:
         raise HTTPException(status_code=404, detail="不支持的配置类型")
 
-    db.commit()
+    db.flush()
     record_audit(
         db, actor_type="user", actor_id=ctx.user_id, action="admin.taxonomy_update",
         target_type=kind, target_id=entity_id, reason=reason,
@@ -907,7 +912,7 @@ def update_agent_config(
     if payload.note is not None:
         cfg.note = payload.note
     cfg.updated_by = ctx.user_id
-    db.commit()
+    db.flush()
     db.refresh(cfg)
 
     after = {"enabled": bool(cfg.enabled), "threshold": cfg.threshold, "scope": cfg.scope}

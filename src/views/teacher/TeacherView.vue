@@ -3,15 +3,6 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AppIcon from '../../components/AppIcon.vue'
 import { authStore } from '../../stores/auth.js'
-import { demoStore } from '../../stores/demo.js'
-import { teacherStore, groupState } from '../../stores/teacher.js'
-import {
-  teacherGroups,
-  teacherPublishedItems,
-  studentQuestions,
-  pendingJoinRequests,
-  reviewTasks,
-} from '../../data/teacher.js'
 import { recommendStates } from '../../stores/caseAuth.js'
 import { contentStates, contentStateOrder, recommendMeta, reviewTaskStates } from '../../data/dict.js'
 import { showToast } from '../../composables/useToast.js'
@@ -46,26 +37,9 @@ const hasContentAdmin = computed(() => authStore.role === 'admin' || authStore.c
  *
  * 待处理申请数由后端一并给出（前端此前要自己按 groupId 归组统计）。
  */
-const groupsApi = useApiList('/api/teacher/groups', { fallback: teacherGroups })
+const groupsApi = useApiList('/api/teacher/groups')
+const myGroups = groupsApi.items
 
-const myGroups = computed(() => {
-  const list = groupsApi.error.value ? groupsApi.fallbackItems() : groupsApi.items.value
-  return list.map((g) => {
-    const runtime = groupState(g)
-    const pendingCount = pendingJoinRequests.filter(
-      (r) => r.groupId === g.id && (teacherStore.joinRequests[r.id]?.status || r.status) === 'pending'
-    ).length
-    return { ...runtime, pending: groupsApi.error.value ? pendingCount : (g.pending ?? pendingCount) }
-  })
-})
-
-/* ---------- §6.1.2 待处理的案例推荐申请 ---------- */
-/**
- * 待处理的案例推荐申请：后端优先。
- *
- * 后端给的是「案例 + 学生的展示范围确认状态」——
- * 推荐申请要成立就得等学生确认展示范围，所以读同一份数据。
- */
 const authApi = useApiList('/api/teacher/authorizations', { fallback: [] })
 
 const pendingRecommendations = computed(() => {
@@ -78,30 +52,8 @@ const pendingRecommendations = computed(() => {
         reason: a.note || '等待学生确认展示范围。',
         createdAt: a.updatedAt || '',
         state: a.state || 'pending',
-        isLocal: true,
       }))
-  const local = demoStore.recommendRequests.map((r) => ({
-    id: r.id,
-    title: r.caseTitle,
-    author: '待确认作者',
-    reason: r.reason,
-    createdAt: r.createdAt,
-    state: teacherStore.recommendStates[r.id]?.state || r.state || 'pending',
-    isLocal: true,
-  }))
-  const demo = [
-    {
-      id: 'DEMO-REC-001',
-      title: '智能硬件项目实践复盘',
-      author: '赵同学',
-      reason: '项目复盘完整，对后续学习者有参考价值。',
-      createdAt: '2026-11-06',
-      state: 'pending',
-      isLocal: false,
-    },
-  ]
-  const base = fromBackend.length ? fromBackend : [...local, ...demo]
-  return base
+  return fromBackend
     .filter((r) => ['pending', 'modified'].includes(r.state))
     .map((r) => ({
       ...r,
@@ -111,23 +63,19 @@ const pendingRecommendations = computed(() => {
 })
 
 /* ---------- §6.1.2 等待人工复核的内容（仅审核权限） ---------- */
-const humanReviewTasks = computed(() =>
-  reviewTasks
-    .filter((t) => {
-      const s = teacherStore.reviewTaskStates[t.id]?.status || t.status
-      return s === 'needHuman' || s === 'pending'
-    })
-    .map((t) => ({
-      ...t,
-      stateMeta: reviewTaskStates[teacherStore.reviewTaskStates[t.id]?.status || t.status],
-    }))
-)
-
-/* ---------- §6.1.2 近期发布的推荐资源或公告 ---------- */
-const contentApi = useApiList('/api/teacher/content', { fallback: teacherPublishedItems })
+const reviewApi = useApiList(authStore.role === 'admin' ? '/api/moderation/admin/queue' : '/api/moderation/teacher/queue')
+const humanReviewTasks = computed(() => reviewApi.items.value
+  .filter(t => ['pending_human_review', 'analyzing', 'created'].includes(t.status))
+  .map(t => ({
+    id: t.case_id, typeIcon: 'i-shield', title: t.title || t.content_id, type: t.content_type,
+    reason: t.reasoning || '待复核', riskLabel: t.risk_categories?.join('、') || '待核实',
+    stateMeta: reviewTaskStates[t.status === 'analyzing' ? 'agentReview' : 'needHuman'],
+    priority: 'normal',
+  })))
+const contentApi = useApiList('/api/teacher/content?status=published')
 
 const publishedItems = computed(() => {
-  const list = contentApi.error.value ? contentApi.fallbackItems() : contentApi.items.value
+  const list = contentApi.items.value
   return list.slice(0, 4).map((p) => ({
     ...p,
     stateMeta: contentStates[p.state] || contentStates.published,
@@ -135,12 +83,12 @@ const publishedItems = computed(() => {
 })
 
 /* ---------- §6.1.2 需要回复的学生问题 / 反馈 ---------- */
-const questionsApi = useApiList('/api/teacher/questions', { fallback: studentQuestions })
+const questionsApi = useApiList('/api/teacher/questions')
 
 const openQuestions = computed(() => {
-  const list = questionsApi.error.value ? questionsApi.fallbackItems() : questionsApi.items.value
+  const list = questionsApi.items.value
   return list
-    .filter((q) => (teacherStore.questions[q.id]?.status || q.status) === 'pending')
+    .filter((q) => q.status === 'pending')
     .map((q) => ({ ...q, stateMeta: contentStates.pending }))
 })
 
@@ -164,30 +112,23 @@ async function loadOverview() {
 }
 
 /** 后端不可达的提示 */
-const groupsError = computed(() => groupsApi.error.value)
+const groupsError = computed(() => overviewError.value || [groupsApi, questionsApi, reviewApi, contentApi, authApi]
+  .map(api => api.error.value).find(Boolean))
 
-onMounted(() => {
+function refreshWorkspace() {
+  if (canReview.value) reviewApi.load()
   loadOverview()
   groupsApi.load()
   authApi.load()
   contentApi.load()
   questionsApi.load()
-})
+}
+onMounted(refreshWorkspace)
 
 /* ---------- §6.1.2 相关内容状态统计 ---------- */
 const stateStats = computed(() => {
-  /* 演示态：按教师名下内容的实际状态归类 */
-  const raw = {
-    published: myGroups.value.filter((g) => g.status === 'active').length + publishedItems.value.length,
-    pending: pendingRecommendations.value.length + openQuestions.value.length,
-    review: humanReviewTasks.value.length,
-    archived: myGroups.value.filter((g) => g.status === 'archived').length,
-    draft: 0,
-    returned: 0,
-    hidden: 0,
-    removed: 0,
-    deleted: 0,
-  }
+  const raw = {}
+  for (const item of contentApi.items.value) raw[item.state] = (raw[item.state] || 0) + 1
   return contentStateOrder
     .map((k) => ({ key: k, count: raw[k] || 0, meta: contentStates[k] }))
     .filter((s) => s.count > 0)
@@ -213,7 +154,7 @@ const todoItems = computed(() => {
       priority: r.state === 'modified' ? 'high' : 'normal',
       dueAt: null,
       route: 'teacherReviews',
-      action: '处理推荐',
+      action: '查看推荐',
     })
   })
 
@@ -253,21 +194,12 @@ const todoItems = computed(() => {
     })
   })
 
-  pendingJoinRequests
-    .filter((r) => (teacherStore.joinRequests[r.id]?.status || r.status) === 'pending')
-    .forEach((r) => {
-      list.push({
-        id: `todo-jr-${r.id}`,
-        kind: '加入申请',
-        kindIcon: 'i-users',
-        title: `${r.applicant} 申请加入「${r.groupTitle}」`,
-        detail: r.reason,
-        priority: 'normal',
-        dueAt: null,
-        route: 'teacherGroups',
-        action: '去处理',
-      })
+  for (const g of myGroups.value.filter(g => g.pending > 0)) {
+    list.push({
+      id: `todo-group-${g.id}`, kind: '加入申请', kindIcon: 'i-users', title: g.title,
+      detail: `${g.pending} 条待处理申请`, priority: 'normal', route: 'teacherGroups', action: '去处理',
     })
+  }
 
   /* 优先级高的排前面；同级按有截止时间的排前面（越早越靠前），无截止时间的排最后 */
   return list.sort((a, b) => {
@@ -312,29 +244,26 @@ function go(routeName) {
   router.push({ name: routeName })
 }
 
-function replyQuestion(q) {
-  /* 演示态：直接标记为已回复并给出占位答复，正式平台需真实提交 */
-  teacherStore.questions[q.id] = {
-    status: 'replied',
-    reply: '已收到你的问题，我会在小组公告里补充一份排查步骤。',
-    at: new Date().toISOString().slice(0, 16).replace('T', ' '),
+async function replyQuestion(q) {
+  if (!q) return
+  const reply = window.prompt(`回复「${q.title}」`)?.trim()
+  if (!reply) return
+  try {
+    await apiFetch(`/api/teacher/questions/${encodeURIComponent(q.id)}/reply`, {
+      method: 'POST', body: { reply },
+    })
+    refreshWorkspace()
+    showToast('回复已保存。')
+  } catch (err) {
+    showToast(`回复未确认：${err.message}`)
   }
-  showToast('已记录一条演示回复。正式平台需要真实提交并保留回复记录。')
 }
 </script>
 
 <template>
   <section class="subpage">
 
-    <!-- 后端不可达时退回静态示例数据 —— 必须说清楚，否则用户以为看到的是真实数据 -->
-    <div v-if="groupsError" class="page-callout">
-      <AppIcon name="i-info" />
-      <div>
-        当前展示的是<strong>内置示例内容</strong> —— 后端未连接，读取失败：{{ groupsError }}。
-        启动本机后端后，本页会自动改为显示数据库中的真实内容。
-      </div>
-    </div>
-
+    <p v-if="groupsError" role="alert">部分内容读取失败：{{ groupsError }} <button class="mini-btn" @click="refreshWorkspace">重试</button></p>
     <div class="page-heading">
       <div>
         <div class="page-kicker">TEACHER WORKSPACE</div>
@@ -464,7 +393,7 @@ function replyQuestion(q) {
           <div class="page-list-content">
             <strong>{{ t.title }}</strong>
             <p>{{ t.reason }}</p>
-            <small>{{ t.type }} · {{ t.riskLabel }} · 截止 {{ t.dueAt }}</small>
+            <small>{{ t.type }} · {{ t.riskLabel }}</small>
           </div>
           <span class="page-badge" :class="t.stateMeta?.tone">{{ t.stateMeta?.label }}</span>
         </div>
@@ -539,7 +468,7 @@ function replyQuestion(q) {
         <div class="page-section-head">
           <div>
             <h2>校级首页内容管理</h2>
-            <p>你已获得校级内容管理授权，可以创建、编辑、设定有效期、发布、撤回和归档正式通知。</p>
+            <p>可查阅既有校级通知，发布及更正暂未开放。</p>
           </div>
           <button class="mini-btn" @click="go('teacherContent')">进入管理</button>
         </div>

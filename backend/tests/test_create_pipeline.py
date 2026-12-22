@@ -38,7 +38,7 @@ def _login(client, seeded, role="student"):
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
 
-def _create(client, seeded, **overrides):
+def _create(client, seeded, *, role="student", **overrides):
     payload = {
         "resource_type": "platform_note",
         "title": "测试内容",
@@ -49,7 +49,7 @@ def _create(client, seeded, **overrides):
         "tags": ["测试标签"],
     }
     payload.update(overrides)
-    return client.post("/api/resources", headers=_login(client, seeded), json=payload)
+    return client.post("/api/resources", headers=_login(client, seeded, role), json=payload)
 
 
 # ═════════════════════════════════════════════════════════════
@@ -112,7 +112,7 @@ def test_official_notice_creates_notice_row(client, db, seeded):
     r = _create(
         client,
         seeded,
-        resource_type="official_notice",
+        role="admin", resource_type="official_notice",
         title="关于期末考试安排",
         body="通知正文",
         publisher_org="教务处",

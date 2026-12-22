@@ -389,6 +389,7 @@ CREATE TABLE IF NOT EXISTS resource_case_authorizations (
   id           VARCHAR(64)  NOT NULL,
   case_id      VARCHAR(64)  NOT NULL,
   case_title   VARCHAR(255) NULL,
+  requested_by VARCHAR(64)  NULL,
   student_id   VARCHAR(64)  NULL,
   sections     TEXT         NOT NULL,
   state        VARCHAR(32)  NOT NULL DEFAULT 'pending',

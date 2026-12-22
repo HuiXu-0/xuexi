@@ -12,31 +12,31 @@ export const createSchemas = {
   group: {
     title: '创建学习小组',
     subtitle: '设置目标、标签、加入规则和内容范围',
-    submit: '创建演示小组',
+    submit: '创建小组',
     fields: [
       { name: 'title', label: '小组名称', placeholder: '例如：算法与编程共学小组', required: true },
       { name: 'description', label: '小组目标与简介', type: 'textarea', placeholder: '说明学习目标、活动形式或适合人群', required: true },
       { name: 'category', label: '技术方向', placeholder: '例如：算法 / Python / 嵌入式' },
-      { name: 'joinMode', label: '加入方式', type: 'select', options: [['open', '开放加入'], ['approve', '申请加入'], ['invite', '邀请加入'], ['course', '按课程开放']] },
+      { name: 'joinMode', label: '加入方式', type: 'select', options: [['open', '开放加入'], ['approve', '申请加入']] },
       { name: 'visibility', label: '内容可见范围', type: 'select', options: [['campus', '校内可见'], ['members', '成员可见'], ['private', '仅成员可见'], ['public', '公开']] },
     ],
   },
   teacherGroup: {
     title: '创建教师学习小组',
-    subtitle: '教师工作台中的小组创建演示',
-    submit: '创建演示小组',
+    subtitle: '设置学习目标与加入方式',
+    submit: '创建小组',
     fields: [
       { name: 'title', label: '小组名称', placeholder: '例如：课程项目实践小组', required: true },
       { name: 'description', label: '学习目标与简介', type: 'textarea', placeholder: '填写课程主题、学习目标和活动安排', required: true },
       { name: 'category', label: '课程或技术方向', placeholder: '例如：课程项目 / 人工智能' },
-      { name: 'joinMode', label: '加入方式', type: 'select', options: [['open', '开放加入'], ['approve', '申请加入'], ['invite', '邀请加入'], ['course', '按课程开放']] },
+      { name: 'joinMode', label: '加入方式', type: 'select', options: [['open', '开放加入'], ['approve', '申请加入']] },
       { name: 'visibility', label: '内容可见范围', type: 'select', options: [['campus', '校内可见'], ['members', '成员可见'], ['private', '仅成员可见'], ['public', '公开']] },
     ],
   },
   post: {
     title: '发布学习讨论',
     subtitle: '描述问题、背景和已有尝试，帮助讨论沉淀为可复用知识',
-    submit: '发布演示讨论',
+    submit: '发布讨论',
     fields: [
       { name: 'title', label: '讨论标题', placeholder: '用一句话说明问题或主题', required: true },
       { name: 'content', label: '讨论内容', type: 'textarea', placeholder: '说明背景、环境、目标和已经尝试的方法…', required: true },
@@ -47,7 +47,7 @@ export const createSchemas = {
   note: {
     title: '发布学习笔记',
     subtitle: '保留作者归属、引用来源和明确的可见范围',
-    submit: '提交演示笔记',
+    submit: '保存并提交审核',
     fields: [
       { name: 'title', label: '笔记标题', placeholder: '例如：数据结构复习总结', required: true },
       { name: 'content', label: '笔记正文/简介', type: 'textarea', placeholder: '整理关键知识、实验记录、实践步骤或复盘经验…', required: true },
@@ -60,7 +60,7 @@ export const createSchemas = {
   resource: {
     title: '提交学习资源',
     subtitle: '平台保存资源元信息与原始链接，不默认复制第三方完整内容',
-    submit: '提交演示资源',
+    submit: '提交资源',
     fields: [
       { name: 'title', label: '资源标题', placeholder: '例如：嵌入式开发入门指南', required: true },
       { name: 'url', label: '原始链接', type: 'url', placeholder: 'https://…', required: true },
@@ -72,7 +72,7 @@ export const createSchemas = {
   competition: {
     title: '提交竞赛线索',
     subtitle: '未核实的日期应标记为预计或往届参考，不得写成已确认安排',
-    submit: '提交演示线索',
+    submit: '提交线索',
     fields: [
       { name: 'title', label: '竞赛名称或方向', placeholder: '填写官方赛事名称；不确定时注明方向', required: true },
       { name: 'host', label: '主办方', placeholder: '主办单位（待核实也可说明）' },
@@ -84,7 +84,7 @@ export const createSchemas = {
   case: {
     title: '发布优秀案例',
     subtitle: '分清作者、贡献者、可见范围和使用许可；附件不默认公开',
-    submit: '创建演示案例',
+    submit: '创建案例',
     fields: [
       { name: 'title', label: '项目/案例标题', placeholder: '例如：从需求到原型的项目复盘', required: true },
       { name: 'summary', label: '项目简介', type: 'textarea', placeholder: '说明背景、目标、实现思路和实践结果', required: true },
@@ -97,7 +97,7 @@ export const createSchemas = {
   recommendation: {
     title: '发起优秀案例推荐邀请',
     subtitle: '教师推荐不等于作者授权；具体展示范围需由作者确认',
-    submit: '创建演示推荐申请',
+    submit: '创建推荐申请',
     fields: [
       { name: 'title', label: '项目名称', placeholder: '填写项目或案例名称', required: true },
       { name: 'author', label: '作者/主要联系人', placeholder: '填写作者显示名称', required: true },

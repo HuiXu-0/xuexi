@@ -2,14 +2,12 @@
 import { computed, onMounted, ref } from 'vue'
 import AdminShell from '../../components/AdminShell.vue'
 import AppIcon from '../../components/AppIcon.vue'
-import { adminStore } from '../../stores/admin.js'
-import { auditRecords as seedRecords, auditTypes } from '../../data/admin.js'
+import { auditTypes } from '../../data/admin.js'
 import { apiFetch } from '../../services/api.js'
 
 const typeFilter = ref('all')
 const keyword = ref('')
 
-const source = ref('local') // 'remote' | 'local'
 const loading = ref(false)
 const loadError = ref('')
 const remoteItems = ref([])
@@ -57,16 +55,10 @@ async function loadAudit() {
   loadError.value = ''
   try {
     const data = await apiFetch('/api/admin/audit?limit=100')
-    source.value = 'remote'
     remoteItems.value = (data.items || []).map(mapRemoteRecord)
   } catch (err) {
-    if (err?.status === 403) {
-      source.value = 'remote'
-      remoteItems.value = []
-      loadError.value = err.message || '仅平台管理员可查看完整操作审计。'
-    } else {
-      source.value = 'local'
-    }
+    remoteItems.value = []
+    loadError.value = err?.message || '读取失败，请重试。'
   } finally {
     loading.value = false
   }
@@ -81,10 +73,7 @@ const typeLabel = computed(() => ({
   config: '平台与模型配置',
 }))
 
-const baseRecords = computed(() => {
-  if (source.value === 'remote') return remoteItems.value
-  return [...adminStore.auditRecords, ...seedRecords]
-})
+const baseRecords = remoteItems
 
 const records = computed(() =>
   baseRecords.value.filter((r) => {
@@ -116,7 +105,7 @@ const stats = computed(() => [
   {
     label: '审计记录总数',
     value: records.value.length,
-    note: source.value === 'remote' ? '来自后端审计表' : '含演示基线与本次会话',
+    note: '来自后端审计表',
   },
   {
     label: '模型/权限相关',
@@ -138,9 +127,7 @@ const stats = computed(() => [
       <div>
         记录操作者、时间、操作对象、操作类型、原因、处理结果及必要的关联案件编号。
         普通用户不应看到内部敏感审计信息，但应能查看与自己有关的处理决定和理由。
-        <span class="page-badge ml-8" :class="source === 'remote' ? 'green' : 'amber'">
-          {{ source === 'remote' ? '实时后端审计日志' : '本地演示记录' }}
-        </span>
+        <button class="mini-btn" :disabled="loading" @click="loadAudit">刷新列表</button>
       </div>
     </div>
 

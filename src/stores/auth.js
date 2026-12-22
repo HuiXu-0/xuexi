@@ -67,6 +67,12 @@ function persistAuth() {
   } catch (_) {}
 }
 
+export function syncProfileName(profile) {
+  if (profile.user_id !== authStore.userId || !profile.display_name) return
+  authStore.displayName = profile.display_name
+  persistAuth()
+}
+
 /** 用后端 /api/auth/login、/api/auth/register 或 /api/auth/me 返回的真实身份覆盖能力状态 */
 export function applyBackendIdentity(me) {
   if (!me) return authStore
