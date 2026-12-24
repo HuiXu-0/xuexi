@@ -105,8 +105,17 @@ def engine():
     )
     import app.models  # noqa: F401  —— 导入所有模型让 metadata 收齐表定义
 
-    yield eng
-    eng.dispose()
+    # 测试逐例重建表；跨进程也必须串行。独立连接持有会话锁，提交业务事务不会释放它。
+    try:
+        with eng.connect() as guard:
+            if guard.scalar(text("SELECT GET_LOCK('campus_platform_test.pytest', 0)")) != 1:
+                pytest.exit("已有测试占用 campus_platform_test，请等该进程退出后再运行。", returncode=2)
+            try:
+                yield eng
+            finally:
+                guard.execute(text("SELECT RELEASE_LOCK('campus_platform_test.pytest')"))
+    finally:
+        eng.dispose()
 
 
 @pytest.fixture(scope="session", autouse=True)

@@ -1,6 +1,5 @@
 <script setup>
-import { computed } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRouter } from 'vue-router'
 import AppIcon from './AppIcon.vue'
 import { adminNav } from '../data/adminNav.js'
 
@@ -28,10 +27,7 @@ const props = defineProps({
   hasActions: { type: Boolean, default: false },
 })
 
-const route = useRoute()
 const router = useRouter()
-
-const current = computed(() => adminNav.find((m) => m.key === props.module) || adminNav[0])
 
 function go(key) {
   if (key === props.module) return
@@ -47,12 +43,16 @@ function go(key) {
         <h1>{{ title }}</h1>
         <p>{{ desc }}</p>
       </div>
-      <div class="page-heading-actions">
+      <div v-if="$slots.actions" class="page-heading-actions">
         <slot name="actions" />
       </div>
     </div>
 
-    <!-- 9 个模块的路由切换 -->
+    <label class="admin-module-picker">切换模块
+      <select class="page-select" :value="module" @change="go($event.target.value)">
+        <option v-for="m in adminNav" :key="m.key" :value="m.key">{{ m.title }}</option>
+      </select>
+    </label>
     <nav class="admin-modules" aria-label="管理模块">
       <button
         v-for="m in adminNav"
@@ -69,14 +69,6 @@ function go(key) {
     </nav>
 
     <div class="page-panel mt-18">
-      <div class="page-section-head">
-        <div>
-          <h2>{{ current.title }}</h2>
-          <p>{{ current.desc }}</p>
-        </div>
-        <span class="page-badge">{{ current.actions.length }} 项操作</span>
-      </div>
-
       <slot />
     </div>
   </section>

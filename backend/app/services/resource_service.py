@@ -186,7 +186,7 @@ def list_resources(
     ).scalar_one()
 
     rows = (
-        db.execute(query.order_by(Resource.updated_at.desc()).limit(limit).offset(offset))
+        db.execute(query.order_by(Resource.updated_at.desc(), Resource.id.desc()).limit(limit).offset(offset))
         .scalars()
         .all()
     )

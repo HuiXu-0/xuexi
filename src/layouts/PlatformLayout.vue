@@ -14,9 +14,10 @@ onMounted(() => {
 </script>
 
 <template>
+  <a class="skip-main" href="#top">跳至主要内容</a>
   <SiteHeader />
 
-  <main class="main container" id="top">
+  <main class="main container" id="top" tabindex="-1">
     <!-- 转场动画与原单文件原型一致：page-enter / page-exit -->
     <router-view v-slot="{ Component }">
       <transition enter-active-class="page-enter" leave-active-class="page-exit" mode="out-in">

@@ -29,7 +29,7 @@ const LICENSE_LABELS = {
   custom: '自定义',
 }
 
-const DATE_CERTAINTY_LABELS = {
+export const DATE_CERTAINTY_LABELS = {
   official_confirmed: '官方已确认',
   estimated_from_previous_year: '往届参考',
   user_submitted_unverified: '用户提交 · 待核实',
@@ -93,7 +93,7 @@ export function mapResourceCard(card, kind = 'resource') {
       category,
       badges: [['blue', '学习笔记'], [null, visibilityLabel(card?.visibility)]],
       demoLabel: null,
-      metas: [`作者：${author}`, `来源：${source}`, `最近更新：${updated}`],
+      metas: [`作者：${author}`, `来源：${source}`, `许可：${licenseLabel(card?.license_code)}`, `最近更新：${updated}`],
     }
   }
 

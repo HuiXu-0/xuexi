@@ -7,7 +7,7 @@ const router = useRouter()
 /** 平台内的演示卡片（仅用于宣传页视觉预览） */
 const showcaseCards = [
   { icon: 'i-book', tone: '', tag: '知识沉淀', title: '学习笔记', desc: '教程、实验记录与复盘经验' },
-  { icon: 'i-users', tone: 'blue', tag: '一起成长', title: '学习小组', desc: '问题讨论、答疑与共同实践' },
+  { icon: 'i-users', tone: 'blue', tag: '一起成长', title: '学习小组', desc: '入组申请、组规与课程公告' },
   { icon: 'i-trophy', tone: 'amber', tag: '发现机会', title: '竞赛资源', desc: '赛事线索、备赛方向与案例' },
   { icon: 'i-spark', tone: '', tag: '实践成长', title: '优秀案例', desc: '项目过程、成果展示与复盘' },
 ]
@@ -21,7 +21,7 @@ const features = [
   {
     icon: 'i-users',
     title: '知识协作，共同进步',
-    desc: '围绕小组、问题求助和经验分享开展交流，让一次解答有机会沉淀成后来者可复用的知识。',
+    desc: '申请加入学习小组，查阅教师发布的实验安排与学习要求。',
   },
   {
     icon: 'i-spark',
@@ -47,17 +47,9 @@ const steps = [
   {
     step: '03',
     title: '沉淀与协作',
-    desc: '发布笔记、加入小组、提交竞赛线索，把经验留存为可复用的知识。',
+    desc: '分享笔记、申请入组，查看组规和上课通知。',
     icon: 'i-bookmark',
   },
-]
-
-/** 平台概览数据（示例） */
-const stats = [
-  { value: '120+', label: '学习笔记' },
-  { value: '36', label: '活跃学习小组' },
-  { value: '18', label: '课程与竞赛资源' },
-  { value: '9', label: '优秀实践案例' },
 ]
 
 function enterPlatform() {
@@ -69,16 +61,16 @@ function enterPlatform() {
   <section class="welcome-screen" id="welcomePage">
     <div class="welcome-hero">
       <div class="welcome-copy">
-        <div class="welcome-kicker"><span class="demo-dot"></span> 面向校园学习与实践的知识协作平台</div>
+        <div class="welcome-kicker">校园学习 · 知识协作</div>
         <h1 class="welcome-title">
-          让每一份学习积累，<br /><span>都成为成长的起点。</span>
+          找到课程资料，<br /><span>随时继续学习。</span>
         </h1>
         <p class="welcome-description">
-          从一份课程笔记、一个项目案例或一次学习交流开始。把分散的学习资源连接起来，让经验可以被发现，让实践成果被看见，也让你更容易找到下一步的方向。
+          搜索课程笔记与实验资料，收藏后可跨设备阅读。加入小组后，还能查看教师发布的课程公告。
         </p>
         <div class="welcome-cta">
           <button class="solid-btn" type="button" @click="enterPlatform">
-            开始探索 <AppIcon name="i-arrow" />
+            浏览学习资源 <AppIcon name="i-arrow" />
           </button>
           <button class="outline-btn" type="button" @click="router.push({ name: 'login' })">
             <AppIcon name="i-users" /> 账号登录
@@ -134,17 +126,6 @@ function enterPlatform() {
     </div>
   </section>
 
-  <!-- 平台概览 -->
-  <section class="welcome-stats" aria-label="平台概览">
-    <div class="welcome-stats-inner">
-      <div v-for="s in stats" :key="s.label" class="welcome-stat">
-        <strong>{{ s.value }}</strong>
-        <span>{{ s.label }}</span>
-      </div>
-      <span class="welcome-stats-note">示例数据</span>
-    </div>
-  </section>
-
   <section class="welcome-features" id="welcomeFeatures">
     <div class="welcome-features-head">
       <div>
@@ -181,7 +162,7 @@ function enterPlatform() {
     </ol>
     <div class="welcome-steps-cta">
       <button class="solid-btn" type="button" @click="router.push({ name: 'login' })">
-        开通账号开始使用 <AppIcon name="i-arrow" />
+        使用已开通的账号登录 <AppIcon name="i-arrow" />
       </button>
       <button class="text-link" type="button" @click="enterPlatform">
         先随便逛逛 <AppIcon name="i-arrow" />
@@ -198,10 +179,10 @@ function enterPlatform() {
       </div>
     </div>
     <div class="welcome-footer-links">
-      <button type="button" class="text-link" @click="router.push({ name: 'login' })">登录 / 注册</button>
+      <button type="button" class="text-link" @click="router.push({ name: 'login' })">账号登录</button>
       <button type="button" class="text-link" @click="enterPlatform">进入平台</button>
       <button type="button" class="text-link" @click="router.push({ name: 'home' })">学习资源</button>
     </div>
-    <span class="welcome-footer-note">当前为前端原型 · 示例内容不代表真实学校公告或赛事安排</span>
+    <span class="welcome-footer-note">校园试点 · 请按资料标注的许可使用内容</span>
   </footer>
 </template>

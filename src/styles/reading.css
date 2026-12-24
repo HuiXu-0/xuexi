@@ -1,0 +1,117 @@
+/* 阅读路径：同一套配色、焦点和触控尺寸用于学生、教师与管理页面。 */
+:root { --text-faint: light-dark(#59695e, #a2b4a7); scroll-padding-block: 110px 88px; }
+body.modal-open { overflow: hidden; }
+.skip-main { position: fixed; z-index: 70; left: 16px; top: -80px; padding: 14px 20px; border-radius: 12px; background: var(--green); color: var(--green-ink); }
+.skip-main:focus { top: 8px; }
+body :is(a, button, input, textarea, select, [tabindex]):focus-visible {
+  outline: 3px solid var(--green); outline-offset: 3px;
+}
+body :is(.search-dropdown-item, .reading-body, .continue-row):focus-visible { outline-offset: -3px; }
+body :is(.search-shell, .auth-input-wrap):focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 35%, transparent); }
+body :is(.search-shell, .auth-input-wrap) input:focus-visible { outline: 0; }
+body button:disabled { cursor: not-allowed; opacity: .68; }
+:is(.page-section-head, .page-heading, .modal-head, .hero-grid, .page-list-row, .review-head, .page-card-footer, .admin-item-meta, .discover-footer, .group-card-head) > * { min-width: 0; }
+:is(.subpage, .modal, .discover-body, .search-dropdown, .continue-panel, .toast) { overflow-wrap: anywhere; }
+:is(.page-list-content, .discover-body, .modal, .subpage) :is(h3, p, strong, small, .tag, .admin-item-chip) { overflow-wrap: anywhere; }
+:is(.page-section-head, .page-list-row) > .mini-btn { flex-shrink: 0; }
+:is(.page-panel, .review-card, .admin-reason, .modal-body) :is(input:not([type=checkbox]), textarea, select) { min-width: 0; max-width: 100%; }
+:is(.page-panel, .review-card, .admin-reason, .modal-body, .subpage) [role=alert], .reader-footer [role=alert] { color: var(--red); font-size: 14px; line-height: 1.65; }
+.hero-grid { grid-template-columns: minmax(0, 1.35fr) minmax(0, .95fr); }
+.hero-grid.searching { align-items: start; }
+.hero-grid.searching .continue-panel { margin-top: 24px; }
+.hero-copy .search-shell input { font-size: 16px; }
+.hero-copy .suggestions button { font-size: 13px; min-height: 32px; }
+.hero-copy .search-dropdown-head { flex-wrap: wrap; }
+.hero-copy .search-dropdown-head strong, .hero-copy .search-dropdown-text strong { font-size: 15px; white-space: normal; }
+.hero-copy .search-dropdown-text small, .hero-copy .search-meta-item, .hero-copy .search-dropdown-head span { font-size: 12px; }
+.search-dropdown .search-agent-actions { justify-content: space-between; padding: 10px 16px; }
+.search-dropdown > .mini-btn { margin: 8px 14px; }
+.continue-panel { background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); padding: 21px 24px; border-radius: 18px; }
+.continue-heading, .continue-heading h2, .continue-row { display: flex; align-items: center; gap: 10px; }
+.continue-heading { justify-content: space-between; flex-wrap: wrap; }
+.continue-heading h2 { font-size: 18px; margin: 0; }
+.continue-heading .icon, .continue-row .icon { color: var(--green); }
+.continue-panel p { color: var(--text-soft); font-size: 14px; line-height: 1.8; margin: 15px 0; }
+.continue-panel a { text-decoration: none; }
+.continue-panel .text-link { font-size: 13px; }
+.continue-row { width: 100%; border: none; border-top: 1px solid var(--line); background: transparent; color: var(--text); padding: 15px 0; font-weight: 650; font-size: 15px; text-align: left; }
+.continue-row:first-of-type { margin-top: 15px; }
+.continue-row:last-child { padding-bottom: 4px; }
+.continue-row span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.continue-row:hover { color: var(--green); }
+.discover-body h3 { line-height: 1.55; font-size: 17px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.discover-body .card-desc { font-size: 14px; }
+.discover-footer .author { min-width: 0; }
+.discover-footer .author span:last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.discover-footer .open-card { flex-shrink: 0; }
+.reading-nav { display: flex; flex-wrap: wrap; gap: 8px; border-bottom: 1px solid var(--line); padding-bottom: 12px; }
+.reading-nav a { color: var(--green-deep); background: var(--surface-tint); padding: 11px 18px; font-weight: 700; font-size: 14px; text-decoration: none; border-radius: 12px; }
+.reading-nav a:hover { color: var(--green-ink); background: var(--green); }
+#library { margin: 30px 0 16px; font-size: var(--title-section); }
+#saved .text-link { font-size: 15px; text-align: left; white-space: normal; }
+#mine .more-mine { margin-top: 14px; }
+#saved .page-list-content p, #mine .page-list-content p { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.modal.reader { display: flex; flex-direction: column; width: min(720px, 100%); max-height: min(88dvh, 880px); overflow: hidden; }
+.modal-head { position: sticky; top: 0; z-index: 1; background: var(--surface); }
+.modal-head .close-btn { width: 40px; height: 40px; }
+.reader .modal-head { align-items: center; flex-shrink: 0; }
+.reader .modal-head h3 { max-height: 18dvh; overflow-y: auto; }
+.reading-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scroll-padding-block: 20px; }
+.reading-body .reading-text { white-space: pre-wrap; font-size: 16px; line-height: 1.95; color: var(--text); }
+.reading-body .info-cell { min-width: 0; }
+.reading-body .info-cell strong { white-space: normal; }
+.reader-footer { flex-shrink: 0; padding: 14px 24px; background: var(--surface); border-top: 1px solid var(--line); }
+.reader-footer .page-actions { justify-content: flex-end; }
+.reader-footer [role=alert] { margin: 0 0 10px; }
+.reader-footer button { min-height: 44px; }
+@media (max-width: 900px) {
+  .hero-grid { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+  .hero-grid.searching .continue-panel { margin-top: 0; }
+  .hero-copy .search-shell { max-width: none; }
+  .continue-panel { padding: 18px; }
+  .hero-copy .suggestions button { min-height: 38px; }
+}
+@media (max-width: 680px) {
+  :root { scroll-padding-block: 86px 96px; }
+  .hero { padding: 24px 16px 16px; }
+  .hero-copy .eyebrow { margin-bottom: 12px; }
+  .hero-copy .hero-desc { margin: 12px 0 16px; font-size: 14px; }
+  .hero-copy .suggestions { gap: 6px; }
+  .hero-copy .suggestions span { display: none; }
+  .hero-copy .search-shell input::placeholder { font-size: 13px; }
+  .hero-copy .search-shell .search-btn { font-size: 14px; padding-inline: 14px; }
+  .hero-copy .search-dropdown-item { gap: 7px; padding-inline: 10px; }
+  .continue-panel { padding: 16px; }
+  .continue-panel .page-actions a { flex: 1; justify-content: center; }
+  .continue-heading h2 { font-size: 16px; }
+  .reading-nav a { flex: 1; text-align: center; padding: 13px 6px; }
+  .page-list-row.mine-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .page-list-row .page-actions, .review-actions, .page-heading-actions, .modal-actions { flex-wrap: wrap; }
+  .subpage :is(.mini-btn, .outline-btn, .solid-btn, .open-card), .hero .search-btn, .modal-actions button { min-height: 44px; font-size: 13px; }
+  .modal-backdrop { padding: 8px; }
+  .modal-head { padding: 14px 16px; }
+  .modal-head h3 { font-size: 16px; }
+  .modal .modal-body { padding: 16px; }
+  .modal .modal-info { grid-template-columns: minmax(0, 1fr); }
+  .reader-footer { padding: 12px 16px; }
+  .reader-footer button { flex: 1; justify-content: center; }
+  .toast { width: max-content; bottom: calc(86px + env(safe-area-inset-bottom, 0px)); }
+  .subpage :is(input, textarea, select), .modal-body :is(input, textarea, select) { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}
+.admin-module-picker { display: none; }
+.stacked-editor { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); margin: 14px 0 20px; }
+.stacked-editor label { font-size: 14px; font-weight: 700; color: var(--text); }
+.stacked-editor :is(input, textarea) { display: block; width: 100%; min-width: 0; font-weight: 400; }
+.stacked-editor button { justify-self: start; }
+.reading-title { margin: 0 0 20px; font-size: 18px; line-height: 1.55; }
+html[data-device="mobile"] .subpage :is(.mini-btn, .open-card), html[data-device="mobile"] .tab-item { min-height: 44px; }
+@media (max-width: 780px) {
+  .admin-module-picker { display: flex; align-items: center; gap: 14px; font-size: 14px; font-weight: 600; }
+  .admin-module-picker select { flex: 1; min-height: 44px; }
+  .admin-modules { display: none; }
+  .admin-module-picker + .admin-modules + .page-panel { padding: 16px; }
+  .stacked-editor .solid-btn { width: 100%; justify-content: center; }
+}

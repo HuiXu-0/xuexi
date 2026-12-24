@@ -208,7 +208,7 @@ def list_saved_resources(ctx: RequiredUser, db: DbSession) -> dict[str, Any]:
     favorites = db.execute(
         select(ResourceFavorite)
         .where(ResourceFavorite.user_id == ctx.user_id)
-        .order_by(ResourceFavorite.created_at.desc())
+        .order_by(ResourceFavorite.created_at.desc(), ResourceFavorite.resource_id.desc())
     ).scalars().all()
     ids = [row.resource_id for row in favorites]
     if not ids:

@@ -1,9 +1,13 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import ResourceReader from './ResourceReader.vue'
+import { takeReaderOpener } from '../services/resourceActions.js'
 import AppIcon from './AppIcon.vue'
 import {
   useModal,
   registerModalElements,
+  syncReader,
   closeModal,
   onBackdropClick,
 } from '../composables/useModal.js'
@@ -12,6 +16,20 @@ import { handleCreateSubmit } from '../stores/createActions.js'
 import { showToast } from '../composables/useToast.js'
 
 const { modal } = useModal()
+const route = useRoute()
+const router = useRouter()
+function dismissReader() {
+  if (window.history.state?.fromList) return router.back()
+  const query = { ...route.query }
+  delete query.read
+  router.replace({ path: route.path, query, hash: route.hash })
+}
+function updateReader() {
+  const id = route.query.read
+  const enabled = typeof id === 'string' && !['login', 'welcome'].includes(route.name)
+  syncReader(enabled ? id : null, takeReaderOpener(), dismissReader)
+}
+watch(() => route.fullPath, updateReader)
 
 const modalEl = ref(null)
 const backdropEl = ref(null)
@@ -37,7 +55,23 @@ function fieldId(index) {
 }
 
 function onKeydown(e) {
-  if (e.key === 'Escape') closeModal()
+  if (!modal.open) return
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    closeModal()
+    return
+  }
+  if (e.key !== 'Tab') return
+  const controls = [...modalEl.value.querySelectorAll(
+    'button:enabled, a[href], input:enabled, textarea:enabled, select:enabled, [tabindex="0"]'
+  )].filter(el => el.getClientRects().length && el.tabIndex >= 0)
+  const first = controls[0]
+  const last = controls.at(-1)
+  const current = document.activeElement
+  if (!controls.includes(current) || current === (e.shiftKey ? first : last)) {
+    e.preventDefault()
+    ;(e.shiftKey ? last : first)?.focus()
+  }
 }
 
 onMounted(() => {
@@ -46,6 +80,7 @@ onMounted(() => {
     backdrop: backdropEl.value,
     closeBtn: closeBtnEl.value,
   })
+  updateReader()
   document.addEventListener('keydown', onKeydown)
 })
 
@@ -101,18 +136,19 @@ async function onFormSubmit(event) {
     aria-labelledby="modalTitle"
     @click.self="onBackdropClick"
   >
-    <div ref="modalEl" class="modal">
+    <div ref="modalEl" class="modal" :class="{ reader: modal.kind === 'reader' }">
       <div class="modal-head">
         <div>
           <h3 id="modalTitle">{{ modal.title }}</h3>
           <p v-if="modal.subtitle">{{ modal.subtitle }}</p>
         </div>
         <button ref="closeBtnEl" class="close-btn" aria-label="关闭" @click="closeModal">
-          <AppIcon name="i-menu" />
+          <AppIcon name="i-x" />
         </button>
       </div>
 
-      <div class="modal-body">
+      <ResourceReader v-if="modal.kind === 'reader'" :id="modal.readerId" @title="modal.title = $event" />
+      <div v-else class="modal-body">
         <!-- 详情 -->
         <template v-if="modal.kind === 'detail'">
           <p style="white-space: pre-wrap; overflow-wrap: anywhere">{{ modal.body }}</p>

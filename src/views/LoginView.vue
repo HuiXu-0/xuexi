@@ -93,7 +93,7 @@ const intro = computed(() =>
         kicker: 'YOUR LEARNING SPACE',
         lead: '欢迎回来，',
         accent: '继续你的学习旅程。',
-        desc: '登录后可在正式版本中管理学习笔记、收藏内容、加入学习小组，并跟进自己的学习计划与实践成果。',
+        desc: '登录后可管理笔记、收藏资料、加入学习小组，继续上次的学习。',
         benefits: [
           { icon: 'i-bookmark', title: '积累个人学习空间', desc: '整理收藏、笔记和持续更新的学习记录。' },
           { icon: 'i-users', title: '参与校园知识协作', desc: '发现学习小组、问题讨论和实践伙伴。' },
@@ -106,7 +106,7 @@ const title = computed(() => (isRegister.value ? '创建你的学习账号' : '�
 
 const subtitle = computed(() =>
   isRegister.value
-    ? '填写邮箱与密码即可创建账号。注册后默认为学生身份，教师与平台管理员由管理员授权。'
+    ? '填写邮箱与显示名称。密码至少 8 位，须含字母和数字。此处仅供本地测试注册。'
     : '使用已开通的邮箱或用户名继续。'
 )
 const submitLabel = computed(() => (isRegister.value ? '创建账号' : '登录并继续'))
@@ -117,7 +117,7 @@ const strength = computed(() => {
   const p = password.value
   if (!p) return { tone: '', percent: 0, label: '未输入' }
   let score = 0
-  if (p.length >= 6) score++
+  if (p.length >= 8) score++
   if (p.length >= 10) score++
   if (/[A-Za-z]/.test(p) && /\d/.test(p)) score++
   if (/[^A-Za-z0-9]/.test(p)) score++
@@ -213,6 +213,7 @@ async function onSubmit() {
     }
     if (!agreement.value) {
       errors.agreement = '请先确认已阅读内容规则与隐私说明。'
+      document.getElementById('authAgreement')?.focus()
       return
     }
   }
@@ -262,7 +263,7 @@ function landingFor(role) {
 function onHelp() {
   setNotice(
     '账号帮助',
-    '当前原型没有连接学校统一身份认证或密码重置服务。正式版需通过学校指定的账号支持流程处理。'
+    '请使用已开通的邮箱或用户名登录。若忘记密码，请联系试点管理员核验身份。'
   )
 }
 
@@ -420,7 +421,7 @@ onMounted(() => {
           placeholder 保留一个空格，是为了让 :not(:placeholder-shown) 能判断「有没有值」。
         -->
         <div class="auth-field" :class="{ filled: !!identifier }">
-          <label for="authIdentifier">校园邮箱 / 学号 / 用户名</label>
+          <label for="authIdentifier">{{ isRegister ? '邮箱' : '邮箱或用户名' }}</label>
           <div class="auth-input-wrap" :class="{ 'is-error': errors.identifier }">
             <AppIcon name="i-users" />
             <input
@@ -430,11 +431,11 @@ onMounted(() => {
               autocomplete="username"
               placeholder=" "
               :aria-invalid="!!errors.identifier"
-              aria-describedby="errIdentifier"
+              :aria-describedby="errors.identifier ? 'errIdentifier' : undefined"
               required
             />
           </div>
-          <p v-if="errors.identifier" id="errIdentifier" class="auth-error">{{ errors.identifier }}</p>
+          <p v-if="errors.identifier" id="errIdentifier" role="alert" class="auth-error">{{ errors.identifier }}</p>
         </div>
 
         <!--
@@ -454,10 +455,11 @@ onMounted(() => {
               autocomplete="nickname"
               placeholder=" "
               :aria-invalid="!!errors.displayName"
+              :aria-describedby="errors.displayName ? 'err-displayName' : undefined"
               required
             />
           </div>
-          <p v-if="errors.displayName" id="errDisplayName" class="auth-error">{{ errors.displayName }}</p>
+          <p v-if="errors.displayName" id="err-displayName" role="alert" class="auth-error">{{ errors.displayName }}</p>
         </div>
 
         <div class="auth-field" :class="{ filled: !!password }">
@@ -470,20 +472,22 @@ onMounted(() => {
               v-model="password"
               :type="showPassword ? 'text' : 'password'"
               :autocomplete="isRegister ? 'new-password' : 'current-password'"
-              minlength="6"
+              :minlength="isRegister ? 8 : undefined" maxlength="128"
               placeholder=" "
               :aria-invalid="!!errors.password"
+              :aria-describedby="errors.password ? 'err-password' : undefined"
               required
             />
             <button
               class="auth-show-password"
               type="button"
+              :aria-label="showPassword ? '隐藏密码' : '显示密码'"
               @click="showPassword = !showPassword"
             >
               {{ showPassword ? '隐藏' : '显示' }}
             </button>
           </div>
-          <p v-if="errors.password" class="auth-error">{{ errors.password }}</p>
+          <p v-if="errors.password" id="err-password" role="alert" class="auth-error">{{ errors.password }}</p>
         </div>
 
         <!-- 注册时给出密码规则与强度，避免用户填完才被拒 -->
@@ -493,7 +497,7 @@ onMounted(() => {
           </div>
           <div class="auth-strength-meta">
             <span class="auth-strength-label">密码强度：{{ strength.label }}</span>
-            <span class="auth-rule" :class="{ ok: hasMinLength }"><i></i>至少 6 位</span>
+            <span class="auth-rule" :class="{ ok: hasMinLength }"><i></i>至少 8 位</span>
             <span class="auth-rule" :class="{ ok: hasMixed }"><i></i>字母与数字</span>
           </div>
         </div>
@@ -508,20 +512,22 @@ onMounted(() => {
               v-model="confirmPassword"
               :type="showConfirm ? 'text' : 'password'"
               autocomplete="new-password"
-              minlength="6"
+              :minlength="isRegister ? 8 : undefined" maxlength="128"
               placeholder=" "
               :aria-invalid="!!errors.confirm"
+              :aria-describedby="errors.confirm ? 'err-confirm' : undefined"
               required
             />
             <button
               class="auth-show-password"
               type="button"
+              :aria-label="showConfirm ? '隐藏确认密码' : '显示确认密码'"
               @click="showConfirm = !showConfirm"
             >
               {{ showConfirm ? '隐藏' : '显示' }}
             </button>
           </div>
-          <p v-if="errors.confirm" class="auth-error">{{ errors.confirm }}</p>
+          <p v-if="errors.confirm" id="err-confirm" role="alert" class="auth-error">{{ errors.confirm }}</p>
         </div>
 
         <div v-if="!isRegister" class="auth-options">
@@ -537,11 +543,11 @@ onMounted(() => {
             v-model="agreement"
             type="checkbox"
             :aria-invalid="!!errors.agreement"
-            aria-describedby="errAgreement"
+            :aria-describedby="errors.agreement ? 'errAgreement' : undefined"
           />
           <span>我已阅读平台的内容规则与隐私说明</span>
         </label>
-        <p v-if="errors.agreement" id="errAgreement" class="auth-error">{{ errors.agreement }}</p>
+        <p v-if="errors.agreement" id="errAgreement" role="alert" class="auth-error">{{ errors.agreement }}</p>
 
         <button class="solid-btn auth-submit" type="submit" :disabled="submitting">
           {{ submitting ? '处理中…' : submitLabel }} <AppIcon name="i-arrow" />
@@ -564,7 +570,7 @@ onMounted(() => {
       <div v-if="API_BASE" class="auth-demo-note">
         <AppIcon name="i-info" />
         <span v-if="localMode">账号为真实账号：注册后默认是学生身份，教师与平台管理员需由管理员在「账号与权限」中授予。演示账号仅用于本地体验。</span>
-        <span v-else>校园试点仅限已核验身份的账号，请联系管理员开通。</span>
+        <span v-else>自助注册暂不可用。请联系试点管理员核验身份并开通账号。</span>
       </div>
 
       <div class="auth-back">

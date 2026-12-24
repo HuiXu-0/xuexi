@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 
 /**
@@ -35,16 +35,22 @@ const props = defineProps({
 
 const emit = defineEmits(['confirm', 'cancel'])
 
+const reasonField = ref(null)
+let opener
 const reason = ref('')
 const caseInput = ref(props.caseNo)
 
 /* 每次重新展开时清空上一次的输入，避免误提交旧理由 */
 watch(
   [() => props.open, () => props.action, () => props.caseNo],
-  ([v]) => {
+  ([v], [wasOpen]) => {
     if (v) {
+      if (!wasOpen) opener = document.activeElement
+      nextTick(() => reasonField.value?.focus())
       reason.value = ''
       caseInput.value = props.caseNo
+    } else if (wasOpen) {
+      nextTick(() => { if (opener?.isConnected) opener.focus({ preventScroll: true }) })
     }
   }
 )
@@ -72,7 +78,9 @@ function submit() {
       <div class="auth-input-wrap">
         <AppIcon name="i-file" />
         <textarea
+          ref="reasonField"
           id="adminReason"
+          :required="required"
           v-model="reason"
           :disabled="busy"
           class="textarea-md"

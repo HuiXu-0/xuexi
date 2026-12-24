@@ -36,6 +36,7 @@ let closeBtnEl = null
 let closeTimer = 0
 let modalSeq = 0
 let sourceEl = null
+let focusOrigin = null
 let modalAnim = null
 let backdropAnim = null
 let ignoreBackdropUntil = 0
@@ -114,6 +115,7 @@ function flipTransform(fromRect, toRect) {
 
 async function open(payload, ev) {
   const seq = ++modalSeq
+  focusOrigin = ev?.target?.closest?.('button, a[href], input, [tabindex]') || document.activeElement
   clearTimeout(closeTimer)
   Object.assign(modal, {
     open: true,
@@ -125,6 +127,8 @@ async function open(payload, ev) {
     fields: payload.fields || [],
     note: payload.note || '',
     url: /^https?:\/\//i.test(payload.url || '') ? payload.url : '',
+    readerId: payload.readerId || null,
+    dismiss: payload.dismiss || null,
     schema: payload.schema || null,
     isCreate: !!payload.isCreate,
     createKind: payload.createKind || '',
@@ -138,6 +142,7 @@ async function open(payload, ev) {
   backdropAnim = null
   sourceEl = getSourceEl(ev)
   document.body.classList.add('modal-open')
+  document.getElementById('app').inert = true
 
   const first = sourceEl ? getStableRect(sourceEl) : null
   backdropEl.classList.remove('closing')
@@ -156,6 +161,13 @@ async function open(payload, ev) {
   if (seq !== modalSeq) return
 
   clearModalFx()
+  modalEl.scrollTop = 0
+  modalEl.querySelector('.modal-body')?.scrollTo(0, 0)
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    ignoreBackdropUntil = 0
+    closeBtnEl?.focus({ preventScroll: true })
+    return
+  }
   void modalEl.offsetWidth
   const last = modalEl.getBoundingClientRect()
 
@@ -209,8 +221,9 @@ async function open(payload, ev) {
 }
 
 export function closeModal() {
-  modalSeq++
   if (!modal.open || modal.closing) return
+  if (modal.dismiss) return modal.dismiss()
+  const seq = ++modalSeq
   modal.closing = true
   clearTimeout(closeTimer)
   if (modalAnim) {
@@ -234,7 +247,7 @@ export function closeModal() {
   let finished = false
 
   const finish = () => {
-    if (finished) return
+    if (finished || seq !== modalSeq) return
     finished = true
     clearTimeout(closeTimer)
     backdropEl.classList.remove('open', 'closing')
@@ -246,11 +259,17 @@ export function closeModal() {
     modal.open = false
     modal.closing = false
     modal.kind = null
+    modal.readerId = null
+    document.getElementById('app').inert = false
+    const target = focusOrigin?.isConnected ? focusOrigin : document.querySelector('main')
+    target?.focus({ preventScroll: true })
+    focusOrigin = null
     modal.schema = null
     modal.isCreate = false
     modal.createKind = ''
   }
 
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return finish()
   backdropAnim = backdropEl.animate([{ opacity: 1 }, { opacity: 0 }], {
     duration: 300,
     easing: 'ease-in',
@@ -318,6 +337,15 @@ export function openDetail(key, ev, contentMap) {
   const item = contentMap[key]
   if (!item) return
   open({ kind: 'detail', title: item.title, subtitle: item.subtitle, body: item.body, fields: item.fields }, ev)
+}
+
+export function syncReader(id, trigger, dismiss) {
+  if (id) {
+    open({ kind: 'reader', readerId: id, dismiss }, { target: trigger })
+  } else if (modal.kind === 'reader') {
+    modal.dismiss = null
+    closeModal()
+  }
 }
 
 export function openCustomDetail({ title, subtitle = '', body = '', fields = [], note = '', url = '' }, ev) {

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, nextTick, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from './AppIcon.vue'
 import { roleMeta } from '../data/dict.js'
@@ -12,6 +12,13 @@ const router = useRouter()
 const theme = useTheme()
 
 const navOpen = ref(false)
+const navButton = ref(null)
+const navPanel = ref(null)
+function toggleNav() {
+  navOpen.value = !navOpen.value
+  if (navOpen.value) nextTick(() => navPanel.value?.querySelector('button')?.focus())
+  else closeGroup()
+}
 const notifOpen = ref(false)
 const menuOpen = ref(false)
 const notifRef = ref(null)
@@ -83,7 +90,15 @@ function onOutsideClick(e) {
 }
 
 function onKeydown(e) {
-  if (e.key === 'Escape') {
+  if (e.key === 'Escape' && !document.body.classList.contains('modal-open')) {
+    if (openGroup.value) {
+      navPanel.value?.querySelector('[aria-expanded="true"]')?.focus()
+      closeGroup()
+      return
+    }
+    if (navOpen.value) navButton.value?.focus()
+    if (notifOpen.value) notifBtnRef.value?.focus()
+    if (menuOpen.value) menuRef.value?.querySelector('button')?.focus()
     navOpen.value = false
     notifOpen.value = false
     menuOpen.value = false
@@ -96,6 +111,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  clearGroupCloseTimer()
+  document.documentElement.classList.remove('nav-dropdown-open')
   document.removeEventListener('click', onOutsideClick)
   document.removeEventListener('keydown', onKeydown)
 })
@@ -105,11 +122,9 @@ function goHome() {
 }
 
 function headerSearch() {
-  router.push({ name: 'home' })
-  showToast('全局搜索可查找本原型中所有演示内容。')
-  requestAnimationFrame(() => {
-    document.getElementById('globalSearch')?.focus()
-  })
+  navOpen.value = false
+  if (route.name === 'home') document.getElementById('globalSearch')?.focus()
+  else router.push({ name: 'home', hash: '#globalSearch' })
 }
 
 function onThemeToggle() {
@@ -187,7 +202,7 @@ function onPickChild(routeName) {
 
 function onLogout() {
   signOut()
-  showToast('已退出当前演示身份，回到登录界面。')
+  showToast('已退出当前账号，回到登录界面。')
   router.push({ name: 'login' })
 }
 </script>
@@ -224,7 +239,7 @@ function onLogout() {
         </div>
       </a>
 
-      <nav class="nav" :class="{ open: navOpen }" aria-label="主导航">
+      <nav ref="navPanel" id="mainNav" class="nav" :class="{ open: navOpen }" aria-label="主导航">
         <template v-for="item in navItems" :key="item.key">
           <!-- 带二级项的一级入口 -->
           <div
@@ -274,6 +289,7 @@ function onLogout() {
           <button
             ref="notifBtnRef"
             class="icon-btn"
+            :aria-expanded="notifOpen"
             aria-label="通知与消息"
             title="通知与消息"
             @click.stop="notifOpen = !notifOpen"
@@ -301,6 +317,7 @@ function onLogout() {
         <div class="action-wrap" ref="menuRef">
           <button
             class="profile-btn"
+            :aria-expanded="menuOpen"
             :aria-label="`当前身份：${currentRole.label}`"
             @click.stop="menuOpen = !menuOpen"
           >
@@ -318,7 +335,7 @@ function onLogout() {
               </div>
             </div>
             <p class="identity-note">
-              身份在登录界面选定，导航与操作权限随之变化。如需切换身份，请退出后重新登录。
+              操作权限由当前账号决定。更换账号请先退出登录。
             </p>
             <button class="text-link" @click="onLogout">
               退出登录 <AppIcon name="i-arrow" />
@@ -326,8 +343,8 @@ function onLogout() {
           </div>
         </div>
 
-        <button class="icon-btn mobile-menu" aria-label="打开导航" @click="navOpen = !navOpen">
-          <AppIcon name="i-menu" />
+        <button ref="navButton" class="icon-btn mobile-menu" :aria-label="navOpen ? '关闭导航' : '打开导航'" aria-controls="mainNav" :aria-expanded="navOpen" @click="toggleNav">
+          <AppIcon :name="navOpen ? 'i-x' : 'i-menu'" />
         </button>
       </div>
     </div>

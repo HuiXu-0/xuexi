@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { nextTick, onMounted, ref } from 'vue'
 import AdminShell from '../../components/AdminShell.vue'
 import { useApiList } from '../../composables/useApiList.js'
 import { apiFetch } from '../../services/api.js'
@@ -12,6 +12,12 @@ const title = ref('')
 const body = ref('')
 const saveError = ref('')
 onMounted(load)
+const toggleButton = ref(null)
+const titleField = ref(null)
+function toggleForm() {
+  showForm.value = !showForm.value
+  nextTick(() => (showForm.value ? titleField : toggleButton).value?.focus())
+}
 
 async function saveDraft() {
   if (saving.value || !title.value.trim() || !body.value.trim()) return
@@ -27,13 +33,14 @@ async function saveDraft() {
     })
     title.value = ''
     body.value = ''
-    showForm.value = false
+    toggleForm()
     showToast('已保存为草稿，尚未发布。')
     await load()
   } catch (err) {
     saveError.value = err?.message || '保存结果未确认，请核对列表后重试。'
   } finally {
     saving.value = false
+    if (!showForm.value) nextTick(() => toggleButton.value?.focus())
   }
 }
 </script>
@@ -41,18 +48,18 @@ async function saveDraft() {
 <template>
   <AdminShell module="notices" title="官方通知管理" desc="可保存并查阅校级通知草稿。发布与撤回暂未开放。">
     <div class="page-toolbar">
-      <button class="solid-btn" :disabled="saving" @click="showForm = !showForm">{{ showForm ? '收起表单' : '新建官方通知' }}</button>
+      <button ref="toggleButton" class="solid-btn" :aria-expanded="showForm" :disabled="saving" @click="toggleForm">{{ showForm ? '收起表单' : '新建官方通知' }}</button>
       <button class="outline-btn" :disabled="loading" @click="load">刷新列表</button>
     </div>
-    <form v-if="showForm" class="page-panel" @submit.prevent="saveDraft">
+    <form v-if="showForm" class="stacked-editor" @submit.prevent="saveDraft" @keydown.esc.prevent="!saving && toggleForm()">
       <label for="anTitle">通知标题</label>
-      <input id="anTitle" v-model="title" class="page-input" maxlength="255" :disabled="saving" required />
+      <input ref="titleField" id="anTitle" v-model="title" class="page-input" maxlength="255" :disabled="saving" required />
       <label for="anBody">正文</label>
       <textarea id="anBody" v-model="body" class="page-input" rows="6" maxlength="15000" :disabled="saving" required />
       <p v-if="saveError" role="alert">{{ saveError }}</p>
       <button class="solid-btn" :disabled="saving || !title.trim() || !body.trim()">{{ saving ? '保存中…' : '保存为草稿' }}</button>
     </form>
-    <p v-if="loading">正在读取通知…</p>
+    <p v-if="loading" role="status">正在读取通知…</p>
     <p v-else-if="error" role="alert">读取失败：{{ error }}</p>
     <p v-else-if="!items.length">暂无官方通知。</p>
     <div v-else class="page-list">
