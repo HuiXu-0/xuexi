@@ -1,0 +1,93 @@
+name: 发布专项检查
+
+# M18：发布专项（浏览器端到端 + 数据库断言）此前只能在本地手动跑，
+# 日常 CI 不跑它 —— 所以「CI 绿灯」不等于「发布门槛通过」。
+# 这里把它放进独立工作流：手动触发 + 每周一次，在带 Chrome 的 runner 上执行。
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 每周一 02:00 UTC（北京时间 10:00）
+    - cron: "0 2 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-check
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: 发布专项（浏览器 + 数据库）
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: campus_platform_test
+          MYSQL_USER: campus
+          MYSQL_PASSWORD: campus_pwd
+        ports:
+          - "3306:3306"
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: 安装前端依赖
+        run: npm ci
+
+      - name: 安装 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: 安装后端依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e "backend[dev]"
+
+      - name: 建测试库并导入表结构
+        run: |
+          sed 's/campus_platform/campus_platform_test/g' backend/scripts/schema.sql \
+            | mysql -h 127.0.0.1 -P 3306 -u root -proot
+
+      - name: 定位 Chrome
+        run: |
+          CHROME=$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || true)
+          if [ -z "$CHROME" ]; then
+            echo "::error::runner 上没有找到 Chrome，发布专项无法执行"
+            exit 1
+          fi
+          echo "CHROME_PATH=$CHROME" >> "$GITHUB_ENV"
+          "$CHROME" --version
+
+      - name: 跑发布专项（浏览器 + 数据库）
+        working-directory: backend
+        env:
+          DATABASE_URL: mysql+pymysql://campus:campus_pwd@127.0.0.1:3306/campus_platform_test?charset=utf8mb4
+          SECRET_KEY: ci-secret-key-not-for-production
+          APP_ENV: test
+          RUN_BROWSER: "1"
+          RUN_RELEASE_CHECK: "1"
+          PYTHONUTF8: "1"
+        run: |
+          python -m pytest \
+            tests/test_release_browser.py \
+            tests/test_governance_browser.py \
+            tests/test_m13_release.py \
+            tests/test_reading_browser.py \
+            tests/test_m11_core.py \
+            -q -s --tb=short

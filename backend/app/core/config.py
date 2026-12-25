@@ -85,6 +85,17 @@ class Settings(BaseSettings):
     llm_model: str = ""
     llm_timeout_seconds: int = 30
 
+    # ── 限流（M18 生产保障）──
+    # 进程内滑动窗口，按客户端 IP 计数。登录/注册/找回密码更严格，
+    # 防爆破与批量注册。测试环境在 conftest 里默认关闭。
+    rate_limit_enabled: bool = True
+    rate_limit_per_minute: int = 300  # 普通 /api/* 接口：每 IP 每分钟
+    rate_limit_auth_per_minute: int = 30  # 登录 / 注册 / 找回密码：每 IP 每分钟
+
+    # ── 可观测（M18 生产保障）──
+    log_format: str = "text"  # text | json —— 生产用 json 便于日志采集
+    slow_request_ms: int = 1000  # 超过这个耗时的请求打 WARNING
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

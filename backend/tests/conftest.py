@@ -27,6 +27,9 @@ os.environ.setdefault(
 )
 os.environ.setdefault("SECRET_KEY", "test-secret-key-not-for-production")
 os.environ.setdefault("APP_ENV", "test")
+# 限流默认关闭 —— 全量测试会在同一分钟内打上百个请求，
+# 开着会被自己的限流拦住。要测限流的用例自己 monkeypatch 打开。
+os.environ.setdefault("RATE_LIMIT_ENABLED", "0")
 
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine, make_url, text  # noqa: E402

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import logging
+import time
 import uuid
 from contextlib import asynccontextmanager
 
@@ -36,9 +37,10 @@ from app.api.v1 import (
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.logging import setup_logging
+from app.core.rate_limit import limiter
 
 settings = get_settings()
-setup_logging()
+setup_logging(fmt=settings.log_format)
 logger = logging.getLogger(__name__)
 
 
@@ -82,6 +84,95 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+
+# ── 限流（M18 生产保障）──
+# 必须在 CORSMiddleware 之前注册 —— Starlette 后注册的中间件在外层，
+# CORS 放最外层，429 响应才会带上跨域头，浏览器才能读到错误信息。
+_AUTH_RATE_PREFIXES = (
+    "/api/auth/login",
+    "/api/auth/register",
+    "/api/auth/password-reset",
+)
+
+
+def _client_ip(request: Request) -> str:
+    """限流用的客户端标识。
+
+    直连部署时取 TCP 对端地址（不可伪造）。只有放在可信反向代理后面时
+    才应改为读 X-Forwarded-For —— 否则任何人都能伪造头绕过限流。
+    """
+    return request.client.host if request.client else "unknown"
+
+
+@app.middleware("http")
+async def rate_limit_middleware(request: Request, call_next):
+    path = request.url.path
+    if not settings.rate_limit_enabled or not path.startswith("/api/"):
+        return await call_next(request)
+
+    is_auth = path.startswith(_AUTH_RATE_PREFIXES)
+    limit = settings.rate_limit_auth_per_minute if is_auth else settings.rate_limit_per_minute
+    if limit <= 0:
+        return await call_next(request)
+
+    bucket = "auth" if is_auth else "api"
+    allowed, retry_after = limiter.hit(f"{_client_ip(request)}|{bucket}", limit, 60.0)
+    if not allowed:
+        trace_id = uuid.uuid4().hex[:16]
+        logger.warning(
+            "[%s] 触发限流 %s %s（%s 桶，每分钟 %d 次）",
+            trace_id,
+            request.method,
+            path,
+            bucket,
+            limit,
+        )
+        return JSONResponse(
+            status_code=429,
+            headers={"Retry-After": str(retry_after)},
+            content={
+                "error": {
+                    "code": "RATE_LIMITED",
+                    "message": "请求过于频繁，请稍后再试。",
+                    "retryable": True,
+                    "trace_id": trace_id,
+                    "details": {"retry_after_seconds": retry_after},
+                }
+            },
+        )
+    return await call_next(request)
+
+
+# ── 请求日志（M18 生产保障）──
+@app.middleware("http")
+async def request_log_middleware(request: Request, call_next):
+    request_id = (request.headers.get("x-request-id") or uuid.uuid4().hex[:16])[:32]
+    started = time.perf_counter()
+    response = await call_next(request)
+    elapsed_ms = int((time.perf_counter() - started) * 1000)
+    response.headers["X-Request-Id"] = request_id
+
+    # 健康检查太频繁，不刷访问日志
+    if request.url.path != "/api/health":
+        logger.info(
+            "%s %s %s %dms rid=%s",
+            request.method,
+            request.url.path,
+            response.status_code,
+            elapsed_ms,
+            request_id,
+        )
+        if elapsed_ms >= settings.slow_request_ms:
+            logger.warning(
+                "慢请求 %s %s %dms（阈值 %dms）rid=%s",
+                request.method,
+                request.url.path,
+                elapsed_ms,
+                settings.slow_request_ms,
+                request_id,
+            )
+    return response
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -210,3 +301,38 @@ def health() -> dict[str, object]:
         "llm_model": llm_state["model"],
         "vector_search_enabled": settings.embedding_enabled,
     }
+
+
+@app.get("/api/health/ready")
+def health_ready() -> JSONResponse:
+    """就绪探针（M18 生产保障）：数据库连得上才返回 200。
+
+    `/api/health` 是**存活探针**（进程活着就 200，用于判断要不要重启）；
+    这个是**就绪探针**（数据库连不上返回 503，用于负载均衡是否放流量、
+    以及监控告警）。两者分开是因为「进程活着」不等于「能提供服务」——
+    数据库挂了时进程还在，但所有业务接口都会 500。
+    """
+    from sqlalchemy import text
+
+    try:
+        from app.core.db import SessionLocal
+
+        db = SessionLocal()
+        try:
+            db.execute(text("SELECT 1"))
+        finally:
+            db.close()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("就绪检查失败：%s", exc)
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "not_ready",
+                "db": "error",
+                "detail": str(exc)[:200],
+            },
+        )
+    return JSONResponse(
+        status_code=200,
+        content={"status": "ready", "db": "ok", "env": settings.app_env},
+    )

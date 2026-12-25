@@ -27,3 +27,6 @@ build/
 
 # Node 导出的前端数据快照（由 dump_frontend_data.mjs 生成，可随时重建）
 backend/scripts/_frontend_data.json
+
+# 本地备份文件（scripts/backup_db.py 默认输出目录）
+backend/backups/
