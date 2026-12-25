@@ -83,6 +83,29 @@ def ensure_columns(db: Session) -> list[str]:
             ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
         )
     )
+    # 站内通知表（M16）：旧库同样随应用启动自动补建。
+    db.execute(
+        text(
+            "CREATE TABLE IF NOT EXISTS notifications ("
+            "id VARCHAR(64) NOT NULL, "
+            "user_id VARCHAR(64) NOT NULL, "
+            "kind VARCHAR(32) NOT NULL, "
+            "title VARCHAR(255) NOT NULL, "
+            "body TEXT NOT NULL, "
+            "link VARCHAR(255) NOT NULL DEFAULT '', "
+            "ref_type VARCHAR(32) NOT NULL DEFAULT '', "
+            "ref_id VARCHAR(64) NOT NULL DEFAULT '', "
+            "dedupe_key VARCHAR(160) NULL, "
+            "read_at DATETIME NULL, "
+            "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+            "PRIMARY KEY (id), "
+            "UNIQUE KEY uq_notification_dedupe (user_id, dedupe_key), "
+            "KEY ix_notifications_user_created (user_id, created_at), "
+            "CONSTRAINT fk_notifications_user FOREIGN KEY (user_id) "
+            "REFERENCES users(id) ON DELETE CASCADE"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+        )
+    )
     for table, column, ddl in COLUMN_ADDITIONS:
         found = db.execute(
             text(

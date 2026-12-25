@@ -51,6 +51,7 @@ from app.models.teacher_ops import ForumJoinRequest, TeacherNotice
 from app.models.users import ScopeGrant, User, UserCapability
 from app.core.errors import PermissionDenied
 from app.services.audit_service import record_audit
+from app.services.notification_service import notify
 from app.services.permission_service import require_permission
 
 router = APIRouter(prefix="/api/forum", tags=["forum"])
@@ -411,6 +412,26 @@ def publish_group_notice(
         created_at=datetime.now(),
     )
     db.add(row)
+
+    # 通知组内成员（设计书 §10.5）。发布者自己跳过 —— 公告本来就是他写的。
+    member_ids = db.execute(
+        select(ForumGroupMember.user_id).where(ForumGroupMember.group_id == group_id)
+    ).scalars().all()
+    for uid in member_ids:
+        if uid == ctx.user_id:
+            continue
+        notify(
+            db,
+            user_id=uid,
+            kind="group_notice",
+            title=f"「{group.name}」发布公告：{row.title}",
+            body=row.body or "",
+            link="/forum",
+            ref_type="teacher_notice",
+            ref_id=row.id,
+            dedupe_key=f"group_notice:{row.id}",
+        )
+
     record_audit(
         db, actor_type="user", actor_id=ctx.user_id, action="forum.group_notice_publish",
         target_type="teacher_notice", target_id=row.id, reason="发布小组置顶公告",

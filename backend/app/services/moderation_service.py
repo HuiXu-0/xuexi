@@ -35,6 +35,7 @@ from app.models.moderation import (
 )
 from app.models.resources import Resource
 from app.services.audit_service import record_audit
+from app.services.notification_service import notify
 from app.services.moderation_rules import (
     DeterministicResult,
     RuleHit,
@@ -396,6 +397,35 @@ def apply_review_action(
             resource.published_at = datetime.now()
 
     case.updated_at = datetime.now()
+
+    # 通知内容作者（设计书 §10.5）：审核结论要送达本人。
+    # 与业务同一事务 —— record_audit 里 commit 会把这条一起落库。
+    if resource is not None and resource.author_id:
+        link = {
+            "platform_note": "/notes",
+            "competition": "/competitions",
+            "project_case": "/cases",
+        }.get(resource.resource_type, "/resources")
+        notice_titles = {
+            "approve": "内容已通过审核并发布",
+            "reject": "内容未通过审核",
+            "return": "内容已退回修改",
+            "hide": "内容已下架",
+            "restore": "内容已恢复展示",
+        }
+        if action in notice_titles:
+            notify(
+                db,
+                user_id=resource.author_id,
+                kind="moderation_result",
+                title=f"{notice_titles[action]}：{resource.title}",
+                body=(reason or "").strip() or f"案件 {case.id} 已处理。",
+                link=link,
+                ref_type="resource",
+                ref_id=resource.id,
+                dedupe_key=f"moderation:{case.id}:{action}",
+            )
+
     record_audit(
         db,
         actor_type="user",

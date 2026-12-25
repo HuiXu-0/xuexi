@@ -6,6 +6,7 @@ import { roleMeta } from '../data/dict.js'
 import { authStore, currentNav, signOut } from '../stores/auth.js'
 import { showToast } from '../composables/useToast.js'
 import { useTheme, toggleTheme } from '../composables/useTheme.js'
+import { apiFetch } from '../services/api.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -24,6 +25,72 @@ const menuOpen = ref(false)
 const notifRef = ref(null)
 const notifBtnRef = ref(null)
 const menuRef = ref(null)
+
+/* ── 站内通知（V1.0 M16）────────────────────────────────────
+ *
+ * 早前这个弹层只有一句静态提示 —— 用户提交后不知道结果。
+ * 现在读 `/api/notifications`：未读红点、列表、点击已读并跳转。
+ *
+ * 通知只是提示，不是权限后门：点进去的页面照样走接口的权限校验。
+ */
+const notifications = ref([])
+const notifUnread = ref(0)
+const notifError = ref('')
+const notifLoading = ref(false)
+
+async function loadNotifications() {
+  if (!authStore.token) return
+  notifLoading.value = true
+  notifError.value = ''
+  try {
+    const data = await apiFetch('/api/notifications?limit=30')
+    notifications.value = Array.isArray(data?.items) ? data.items : []
+    notifUnread.value = Number(data?.unread) || 0
+  } catch (err) {
+    notifError.value = err?.message || '通知加载失败'
+  } finally {
+    notifLoading.value = false
+  }
+}
+
+function toggleNotifications() {
+  notifOpen.value = !notifOpen.value
+  if (notifOpen.value) loadNotifications()
+}
+
+async function openNotification(n) {
+  notifOpen.value = false
+  if (!n.read) {
+    try {
+      await apiFetch(`/api/notifications/${n.id}/read`, { method: 'POST' })
+      n.read = true
+      notifUnread.value = Math.max(0, notifUnread.value - 1)
+    } catch (_) {
+      /* 已读失败不拦跳转 —— 用户点了就是要看 */
+    }
+  }
+  if (n.link) router.push(n.link)
+}
+
+async function markAllNotificationsRead() {
+  try {
+    await apiFetch('/api/notifications/read-all', { method: 'POST' })
+    notifications.value.forEach((n) => { n.read = true })
+    notifUnread.value = 0
+  } catch (err) {
+    notifError.value = err?.message || '操作失败'
+  }
+}
+
+function fmtNotifTime(iso) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const pad = (x) => String(x).padStart(2, '0')
+  const sameDay = d.toDateString() === new Date().toDateString()
+  if (sameDay) return `${pad(d.getHours())}:${pad(d.getMinutes())}`
+  return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
 
 /**
  * 导航按当前角色渲染。
@@ -108,6 +175,7 @@ function onKeydown(e) {
 onMounted(() => {
   document.addEventListener('click', onOutsideClick)
   document.addEventListener('keydown', onKeydown)
+  loadNotifications()
 })
 
 onBeforeUnmount(() => {
@@ -290,15 +358,44 @@ function onLogout() {
             ref="notifBtnRef"
             class="icon-btn"
             :aria-expanded="notifOpen"
-            aria-label="通知与消息"
-            title="通知与消息"
-            @click.stop="notifOpen = !notifOpen"
+            :aria-label="notifUnread > 0 ? `通知与消息（${notifUnread} 条未读）` : '通知与消息'"
+            :title="notifUnread > 0 ? `通知与消息（${notifUnread} 条未读）` : '通知与消息'"
+            @click.stop="toggleNotifications"
           >
             <AppIcon name="i-bell" />
+            <span v-if="notifUnread > 0" class="notif-dot" aria-hidden="true"></span>
           </button>
           <div class="notification-pop" :class="{ open: notifOpen }">
-            <h3>通知与消息</h3>
-            <div class="notification-row">个人中心可查询审核和反馈进度，小组公告请在学习论坛查看。</div>
+            <div class="notif-head">
+              <h3>通知与消息</h3>
+              <button
+                v-if="notifUnread > 0"
+                type="button"
+                class="text-link"
+                @click="markAllNotificationsRead"
+              >全部已读</button>
+            </div>
+
+            <p v-if="notifError" class="notification-row">{{ notifError }}</p>
+            <p v-else-if="notifLoading && !notifications.length" class="notification-row">加载中…</p>
+            <p v-else-if="!notifications.length" class="notification-row">
+              暂无通知。入组审批、小组公告、审核和申诉结果会出现在这里。
+            </p>
+            <div v-else class="notif-list">
+              <button
+                v-for="n in notifications"
+                :key="n.id"
+                type="button"
+                class="notification-row notif-item"
+                :class="{ unread: !n.read }"
+                @click="openNotification(n)"
+              >
+                <strong>{{ n.title }}</strong>
+                <span v-if="n.body" class="notif-body">{{ n.body }}</span>
+                <span class="notif-meta">{{ n.kind_label }} · {{ fmtNotifTime(n.created_at) }}</span>
+              </button>
+            </div>
+
             <button class="text-link" data-route="profile" @click="notifOpen = false">查看个人进度</button>
           </div>
         </div>

@@ -451,6 +451,16 @@
   .notification-pop h3 { margin: 0 0 10px; font-size: 13px; }
   .notification-pop .notification-row { border-top: 1px solid var(--line); padding: 11px 0; font-size: 11px; line-height: 1.65; color: var(--text-soft); }
   .notification-pop .notification-row strong { display: block; color: var(--text); font-size: 12px; margin-bottom: 3px; }
+  /* ── 站内通知（V1.0 M16）── */
+  .notif-dot { position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--red); }
+  .notif-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+  .notif-head h3 { margin: 0; }
+  .notif-list { max-height: 340px; overflow-y: auto; }
+  .notification-pop .notif-item { display: block; width: 100%; text-align: left; background: none; border: 0; cursor: pointer; font: inherit; border-top: 1px solid var(--line); padding: 11px 0; }
+  .notif-item:hover strong { color: var(--green); }
+  .notif-item.unread strong::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--red); margin-right: 6px; vertical-align: middle; }
+  .notif-body { display: block; color: var(--text-soft); font-size: 11px; line-height: 1.6; margin: 2px 0 4px; }
+  .notif-meta { display: block; color: var(--text-faint); font-size: 11px; }
   /* 工作台切换浮层 */
   .role-pop { width: 320px; padding: 13px; }
   .role-pop h3 { margin: 0 0 9px; font-size: 12px; }

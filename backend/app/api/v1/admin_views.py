@@ -41,6 +41,7 @@ from app.models.resources import Category, Resource, ResourceOfficialNotice, Res
 from app.models.users import User
 from app.services.audit_service import record_audit
 from app.services.moderation_rules import create_rule_version
+from app.services.notification_service import notify
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -390,6 +391,22 @@ def review_report(
     # 结案说明只进入审计，不能把提交者可见的核实结论替换成归档备注。
     if payload.status != "closed":
         report.resolution_note = note or report.resolution_note
+
+    # 举报处置结果送达举报人（设计书 §10.5）。
+    # 只在有结论（成立/不成立）时发 —— reviewing 是中间态，不算「结果」。
+    if payload.status in {"resolved", "dismissed"}:
+        notify(
+            db,
+            user_id=report.reporter_id,
+            kind="report_result",
+            title="你的举报已处理" if payload.status == "resolved" else "你的举报经核实不成立",
+            body=note or report.resolution_note or "",
+            link="/profile",
+            ref_type="report",
+            ref_id=report.id,
+            dedupe_key=f"report:{report.id}:{payload.status}",
+        )
+
     record_audit(
         db,
         actor_type="user",
@@ -485,6 +502,22 @@ def review_appeal(
         if payload.status == "appeal_accepted"
         else "appeal_rejected"
     )
+
+    # 申诉结论送达申诉人（设计书 §10.5）。
+    notify(
+        db,
+        user_id=appeal.appellant_id,
+        kind="appeal_result",
+        title="申诉已受理，案件将重新审核"
+        if payload.status == "appeal_accepted"
+        else "申诉未通过",
+        body=note,
+        link="/profile",
+        ref_type="appeal",
+        ref_id=appeal.id,
+        dedupe_key=f"appeal:{appeal.id}",
+    )
+
     record_audit(
         db,
         actor_type="user",

@@ -847,3 +847,28 @@ CREATE TABLE IF NOT EXISTS llm_providers (
   UNIQUE KEY uq_llm_provider_code (code),
   KEY ix_llm_providers_active (is_active)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ══════════════════════════════════════════════════════════════
+-- 站内通知（M16）
+--
+-- 设计书 §10.5：审核结论、入组结果、公告等要「送达正确用户」。
+-- dedupe_key：重复操作不重复发（UNIQUE(user_id, dedupe_key)）。
+-- read_at：已读时间（跨会话持久化）。
+-- ══════════════════════════════════════════════════════════════
+CREATE TABLE IF NOT EXISTS notifications (
+  id           VARCHAR(64)  NOT NULL,
+  user_id      VARCHAR(64)  NOT NULL,
+  kind         VARCHAR(32)  NOT NULL,
+  title        VARCHAR(255) NOT NULL,
+  body         TEXT         NOT NULL,
+  link         VARCHAR(255) NOT NULL DEFAULT '',
+  ref_type     VARCHAR(32)  NOT NULL DEFAULT '',
+  ref_id       VARCHAR(64)  NOT NULL DEFAULT '',
+  dedupe_key   VARCHAR(160) NULL,
+  read_at      DATETIME     NULL,
+  created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_notification_dedupe (user_id, dedupe_key),
+  KEY ix_notifications_user_created (user_id, created_at),
+  CONSTRAINT fk_notifications_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

@@ -6,6 +6,7 @@
 
 from app.models.agent_ops import AgentConfig, AgentFeedback, AgentRun
 from app.models.audit import AuditEvent
+from app.models.notification import Notification
 from app.models.llm_providers import LlmProvider
 from app.models.learning import (
     CapabilityEvidence,
@@ -77,6 +78,7 @@ __all__ = [
     "AgentRun",
     "AuditEvent",
     "LlmProvider",
+    "Notification",
     "User",
     "Role",
     "Permission",

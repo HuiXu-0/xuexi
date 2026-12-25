@@ -45,6 +45,7 @@ from app.models.teacher_ops import (
 )
 from app.models.users import User
 from app.services.audit_service import record_audit
+from app.services.notification_service import notify
 
 router = APIRouter(prefix="/api/teacher", tags=["teacher"])
 
@@ -295,6 +296,25 @@ def handle_join_request(
     req.status = "approved" if payload.approved else "rejected"
     req.handled_by = ctx.user_id
     req.handled_at = datetime.now()
+    # 通知申请人处理结果（设计书 §10.5）。**要在 record_audit 之前**：
+    # record_audit 内部会 commit —— 之后再 add 的通知会跟着会话关闭丢掉。
+    notify(
+        db,
+        user_id=req.applicant_id,
+        kind="join_request_result",
+        title=f"加入「{group.name}」的申请{'已通过' if payload.approved else '未通过'}",
+        body=(payload.reason or "").strip()
+        or (
+            "审批通过，可以进入小组查看公告与讨论。"
+            if payload.approved
+            else "本次申请未通过。"
+        ),
+        link="/forum",
+        ref_type="forum_group",
+        ref_id=group_id,
+        dedupe_key=f"join_request:{req.id}",
+    )
+
     # 审计与成员关系、人数、申请结果一起提交。
     record_audit(
         db,
@@ -513,6 +533,20 @@ def remind_case_authorization(
         raise HTTPException(status_code=404, detail="确认记录不存在")
     if a.state not in ("pending", "modified"):
         raise HTTPException(status_code=409, detail=f"该记录无需提醒（当前状态 {a.state}）")
+
+    # 通知学生本人（设计书 §10.5）。只能提醒，不能代确认（§6.3.3）。
+    # dedupe 按授权记录：同一条授权被提醒多次只发一条，避免刷屏。
+    notify(
+        db,
+        user_id=a.student_id,
+        kind="authorization_remind",
+        title=f"教师提醒你确认「{a.case_title or a.case_id}」的展示范围",
+        body=(payload.note or "").strip() or "请在「我的案例」中确认展示范围。",
+        link="/cases",
+        ref_type="resource_case_authorization",
+        ref_id=a.id,
+        dedupe_key=f"authorization_remind:{a.id}",
+    )
 
     db.commit()
     record_audit(
