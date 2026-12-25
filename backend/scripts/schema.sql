@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS users (
   status          VARCHAR(32)   NOT NULL DEFAULT 'active',
   violations      INT           NOT NULL DEFAULT 0,
   restriction     VARCHAR(32)   NULL,
+  password_changed_at DATETIME  NULL,
   created_at      DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at      DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
@@ -871,4 +872,49 @@ CREATE TABLE IF NOT EXISTS notifications (
   UNIQUE KEY uq_notification_dedupe (user_id, dedupe_key),
   KEY ix_notifications_user_created (user_id, created_at),
   CONSTRAINT fk_notifications_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ══════════════════════════════════════════════════════════════
+-- 账号恢复 / 教师资格确认 / 隐私设置（V1.0 M16）
+-- ══════════════════════════════════════════════════════════════
+CREATE TABLE IF NOT EXISTS password_reset_requests (
+  id              VARCHAR(64)  NOT NULL,
+  user_id         VARCHAR(64)  NOT NULL,
+  status          VARCHAR(16)  NOT NULL DEFAULT 'pending',
+  note            TEXT         NOT NULL,
+  code_hash       VARCHAR(255) NULL,
+  code_expires_at DATETIME     NULL,
+  requested_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  reviewed_by     VARCHAR(64)  NULL,
+  reviewed_at     DATETIME     NULL,
+  used_at         DATETIME     NULL,
+  PRIMARY KEY (id),
+  KEY ix_password_reset_user_status (user_id, status),
+  CONSTRAINT fk_password_reset_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS teacher_confirmations (
+  id           VARCHAR(64)  NOT NULL,
+  user_id      VARCHAR(64)  NOT NULL,
+  status       VARCHAR(16)  NOT NULL DEFAULT 'pending',
+  teacher_no   VARCHAR(64)  NOT NULL DEFAULT '',
+  department   VARCHAR(128) NOT NULL DEFAULT '',
+  note         TEXT         NOT NULL,
+  review_note  TEXT         NOT NULL,
+  reviewed_by  VARCHAR(64)  NULL,
+  reviewed_at  DATETIME     NULL,
+  created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY ix_teacher_confirmations_user_status (user_id, status),
+  CONSTRAINT fk_teacher_confirmations_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS user_privacy_settings (
+  user_id              VARCHAR(64) NOT NULL,
+  allow_teacher_remind TINYINT(1)  NOT NULL DEFAULT 1,
+  show_in_member_list  TINYINT(1)  NOT NULL DEFAULT 1,
+  allow_case_recommend TINYINT(1)  NOT NULL DEFAULT 1,
+  updated_at           DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_id),
+  CONSTRAINT fk_user_privacy_settings_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

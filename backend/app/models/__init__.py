@@ -4,6 +4,11 @@
 否则模型不会注册到 metadata，建表会漏表。
 """
 
+from app.models.account_ops import (
+    PasswordResetRequest,
+    TeacherConfirmation,
+    UserPrivacySetting,
+)
 from app.models.agent_ops import AgentConfig, AgentFeedback, AgentRun
 from app.models.audit import AuditEvent
 from app.models.notification import Notification
@@ -79,6 +84,9 @@ __all__ = [
     "AuditEvent",
     "LlmProvider",
     "Notification",
+    "UserPrivacySetting",
+    "TeacherConfirmation",
+    "PasswordResetRequest",
     "User",
     "Role",
     "Permission",

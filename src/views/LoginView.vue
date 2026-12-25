@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import { userRoles } from '../data/dict.js'
 import { authStore } from '../stores/auth.js'
-import { API_BASE, loginAccount, registerAccount } from '../services/api.js'
+import { API_BASE, apiFetch, loginAccount, registerAccount } from '../services/api.js'
 import { showToast } from '../composables/useToast.js'
 
 const router = useRouter()
@@ -260,11 +260,72 @@ function landingFor(role) {
   return 'home'
 }
 
-function onHelp() {
-  setNotice(
-    '账号帮助',
-    '请使用已开通的邮箱或用户名登录。若忘记密码，请联系试点管理员核验身份。'
-  )
+/* ── 找回密码（V1.0 M16 账号恢复）────────────────────────────
+ * 没有邮件服务：提交申请 → 管理员核验身份后发一次性重置码（30 分钟有效）
+ * → 用户凭码设置新密码。
+ */
+const resetOpen = ref(false)
+const resetCode = ref('')
+const resetNewPassword = ref('')
+const resetBusy = ref(false)
+const resetError = ref('')
+const resetMessage = ref('')
+
+function openReset() {
+  resetOpen.value = true
+  resetError.value = ''
+  resetMessage.value = ''
+  notice.visible = false
+}
+
+async function requestReset() {
+  resetError.value = ''
+  resetMessage.value = ''
+  const account = (identifier.value || '').trim()
+  if (!account) {
+    resetError.value = '请先填写邮箱或用户名。'
+    return
+  }
+  resetBusy.value = true
+  try {
+    const data = await apiFetch('/api/auth/password-reset/request', {
+      method: 'POST',
+      auth: false,
+      body: { account },
+    })
+    resetMessage.value = data?.message || '如果该账号存在，重置申请已登记。'
+  } catch (err) {
+    resetError.value = err?.message || '提交失败，请稍后重试。'
+  } finally {
+    resetBusy.value = false
+  }
+}
+
+async function confirmReset() {
+  resetError.value = ''
+  resetMessage.value = ''
+  const account = (identifier.value || '').trim()
+  const code = (resetCode.value || '').trim()
+  if (!account || !code || !resetNewPassword.value) {
+    resetError.value = '请填写账号、一次性重置码和新密码。'
+    return
+  }
+  resetBusy.value = true
+  try {
+    const data = await apiFetch('/api/auth/password-reset/confirm', {
+      method: 'POST',
+      auth: false,
+      body: { account, code, new_password: resetNewPassword.value },
+    })
+    resetMessage.value = data?.message || '密码已重置，请用新密码登录。'
+    resetCode.value = ''
+    resetNewPassword.value = ''
+    password.value = ''
+  } catch (err) {
+    resetError.value = err?.message || '重置失败，请检查重置码是否正确或已过期。'
+  } finally {
+    resetBusy.value = false
+  }
 }
 
 async function enterPlatform() {
@@ -381,7 +442,7 @@ onMounted(() => {
       <div v-if="!API_BASE" class="page-callout" role="status">当前为静态预览，未连接平台服务。请勿在预览站提交账号信息。</div>
       <div v-else class="auth-form-stack">
       <Transition name="swap">
-        <form :key="mode" novalidate class="auth-form" @submit.prevent="onSubmit">
+        <form v-if="!resetOpen" :key="mode" novalidate class="auth-form" @submit.prevent="onSubmit">
         <!--
           演示账号快捷填充。
 
@@ -534,7 +595,7 @@ onMounted(() => {
           <label class="auth-check">
             <input id="authRemember" v-model="remember" type="checkbox" /> 记住本次输入的账号
           </label>
-          <button class="welcome-link" type="button" @click="onHelp">登录遇到问题？</button>
+          <button class="welcome-link" type="button" @click="openReset">忘记密码？</button>
         </div>
 
         <label v-else class="auth-check auth-agreement" :class="{ 'is-error': errors.agreement }">
@@ -554,6 +615,65 @@ onMounted(() => {
         </button>
         </form>
       </Transition>
+
+      <!-- 找回密码（V1.0 M16）：申请 → 管理员核验发码 → 用码改密 -->
+      <form v-if="resetOpen" class="auth-form auth-reset" novalidate @submit.prevent="confirmReset">
+        <h2 class="auth-reset-title">找回密码</h2>
+        <p class="auth-reset-hint">
+          提交申请后由管理员核验身份，线下给你一次性重置码（30 分钟内有效）。
+        </p>
+
+        <div class="auth-field" :class="{ filled: !!identifier }">
+          <label for="resetAccount">邮箱或用户名</label>
+          <div class="auth-input-wrap">
+            <AppIcon name="i-users" />
+            <input id="resetAccount" v-model="identifier" autocomplete="username" placeholder=" " />
+          </div>
+        </div>
+
+        <button class="outline-btn" type="button" :disabled="resetBusy" @click="requestReset">
+          {{ resetBusy ? '提交中…' : '提交重置申请' }}
+        </button>
+
+        <div class="auth-field" :class="{ filled: !!resetCode }">
+          <label for="resetCode">一次性重置码</label>
+          <div class="auth-input-wrap">
+            <AppIcon name="i-shield" />
+            <input
+              id="resetCode"
+              v-model="resetCode"
+              inputmode="numeric"
+              maxlength="8"
+              autocomplete="one-time-code"
+              placeholder=" "
+            />
+          </div>
+        </div>
+
+        <div class="auth-field" :class="{ filled: !!resetNewPassword }">
+          <label for="resetNewPassword">新密码（至少 8 位，含字母和数字）</label>
+          <div class="auth-input-wrap">
+            <AppIcon name="i-shield" />
+            <input
+              id="resetNewPassword"
+              v-model="resetNewPassword"
+              type="password"
+              autocomplete="new-password"
+              maxlength="128"
+              placeholder=" "
+            />
+          </div>
+        </div>
+
+        <button class="solid-btn auth-submit" type="submit" :disabled="resetBusy">
+          {{ resetBusy ? '处理中…' : '用重置码设置新密码' }}
+        </button>
+
+        <p v-if="resetError" role="alert" class="auth-error">{{ resetError }}</p>
+        <p v-else-if="resetMessage" role="status" class="auth-reset-msg">{{ resetMessage }}</p>
+
+        <button class="welcome-link" type="button" @click="resetOpen = false">← 返回登录</button>
+      </form>
       </div>
 
       <div class="auth-divider">或</div>

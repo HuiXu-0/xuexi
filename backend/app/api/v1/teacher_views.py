@@ -35,6 +35,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import DbSession, RequiredUser
 from app.models.audit import AuditEvent
+from app.models.account_ops import UserPrivacySetting
 from app.models.moderation import ModerationCase, ModerationReview
 from app.models.resources import ForumGroup, ForumGroupMember, Resource
 from app.models.teacher_ops import (
@@ -533,6 +534,12 @@ def remind_case_authorization(
         raise HTTPException(status_code=404, detail="确认记录不存在")
     if a.state not in ("pending", "modified"):
         raise HTTPException(status_code=409, detail=f"该记录无需提醒（当前状态 {a.state}）")
+
+    # 隐私设置（M16）：学生关闭「教师提醒」后，提醒接口直接拒绝。
+    if a.student_id:
+        privacy = db.get(UserPrivacySetting, a.student_id)
+        if privacy is not None and not privacy.allow_teacher_remind:
+            raise HTTPException(status_code=409, detail="该同学已关闭展示范围提醒。")
 
     # 通知学生本人（设计书 §10.5）。只能提醒，不能代确认（§6.3.3）。
     # dedupe 按授权记录：同一条授权被提醒多次只发一条，避免刷屏。

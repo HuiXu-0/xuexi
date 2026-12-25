@@ -57,6 +57,7 @@ COLUMN_ADDITIONS: list[tuple[str, str, str]] = [
     ("appeals", "resolution_note", "TEXT NULL"),
     ("resource_case_authorizations", "requested_by", "VARCHAR(64) NULL"),
     ("teacher_notices", "group_id", "VARCHAR(64) NULL"),
+    ("users", "password_changed_at", "DATETIME NULL"),
 ]
 
 
@@ -106,6 +107,50 @@ def ensure_columns(db: Session) -> list[str]:
             ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
         )
     )
+    # 账号恢复 / 教师资格确认 / 隐私设置（M16）：旧库同样随启动自动补建。
+    for ddl in (
+        "CREATE TABLE IF NOT EXISTS password_reset_requests ("
+        "id VARCHAR(64) NOT NULL, "
+        "user_id VARCHAR(64) NOT NULL, "
+        "status VARCHAR(16) NOT NULL DEFAULT 'pending', "
+        "note TEXT NOT NULL, "
+        "code_hash VARCHAR(255) NULL, "
+        "code_expires_at DATETIME NULL, "
+        "requested_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+        "reviewed_by VARCHAR(64) NULL, "
+        "reviewed_at DATETIME NULL, "
+        "used_at DATETIME NULL, "
+        "PRIMARY KEY (id), "
+        "KEY ix_password_reset_user_status (user_id, status), "
+        "CONSTRAINT fk_password_reset_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
+        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+        "CREATE TABLE IF NOT EXISTS teacher_confirmations ("
+        "id VARCHAR(64) NOT NULL, "
+        "user_id VARCHAR(64) NOT NULL, "
+        "status VARCHAR(16) NOT NULL DEFAULT 'pending', "
+        "teacher_no VARCHAR(64) NOT NULL DEFAULT '', "
+        "department VARCHAR(128) NOT NULL DEFAULT '', "
+        "note TEXT NOT NULL, "
+        "review_note TEXT NOT NULL, "
+        "reviewed_by VARCHAR(64) NULL, "
+        "reviewed_at DATETIME NULL, "
+        "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+        "PRIMARY KEY (id), "
+        "KEY ix_teacher_confirmations_user_status (user_id, status), "
+        "CONSTRAINT fk_teacher_confirmations_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
+        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+        "CREATE TABLE IF NOT EXISTS user_privacy_settings ("
+        "user_id VARCHAR(64) NOT NULL, "
+        "allow_teacher_remind TINYINT(1) NOT NULL DEFAULT 1, "
+        "show_in_member_list TINYINT(1) NOT NULL DEFAULT 1, "
+        "allow_case_recommend TINYINT(1) NOT NULL DEFAULT 1, "
+        "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+        "PRIMARY KEY (user_id), "
+        "CONSTRAINT fk_user_privacy_settings_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
+        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+    ):
+        db.execute(text(ddl))
+
     for table, column, ddl in COLUMN_ADDITIONS:
         found = db.execute(
             text(

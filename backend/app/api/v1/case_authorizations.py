@@ -48,6 +48,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.api.deps import DbSession, RequiredUser
 from app.models.resources import Resource
+from app.models.account_ops import UserPrivacySetting
 from app.models.teacher_ops import ResourceCaseAuthorization
 from app.services.audit_service import record_audit
 
@@ -183,6 +184,12 @@ def create_recommendation(
         raise HTTPException(status_code=400, detail="只有项目案例可以走推荐流程")
     if not _can_recommend(ctx) and not _is_author(db, ctx, resource):
         raise HTTPException(status_code=403, detail="只有教师或案例作者本人可以发起推荐")
+
+    # 隐私设置（M16）：作者关闭「接受推荐」后，非本人不能发起推荐。
+    if resource.author_id and resource.author_id != ctx.user_id:
+        privacy = db.get(UserPrivacySetting, resource.author_id)
+        if privacy is not None and not privacy.allow_case_recommend:
+            raise HTTPException(status_code=409, detail="该案例作者已关闭推荐邀请。")
 
     existing = db.execute(
         select(ResourceCaseAuthorization).where(

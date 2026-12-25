@@ -38,6 +38,8 @@ def create_access_token(user_id: str, role_codes: list[str]) -> str:
         "sub": user_id,
         "roles": role_codes,
         "iat": int(now.timestamp()),
+        # 毫秒级签发时间：改密后判定旧 token 是否失效要用（iat 只有秒级，同秒内判不出先后）
+        "iat_ms": int(now.timestamp() * 1000),
         "exp": int((now + timedelta(minutes=_settings.access_token_expire_minutes)).timestamp()),
         "jti": uuid.uuid4().hex[:16],
     }
@@ -61,3 +63,15 @@ def user_id_from_token(token: str) -> str:
     if not sub:
         raise AuthRequired("登录凭证缺少用户标识。")
     return str(sub)
+
+
+def token_issued_at(token: str) -> int:
+    """token 的签发时间（unix **毫秒**）。用于「改密后旧 token 失效」的判定。"""
+    payload = decode_access_token(token)
+    try:
+        ms = payload.get("iat_ms")
+        if ms is not None:
+            return int(ms)
+        return int(payload.get("iat") or 0) * 1000
+    except (TypeError, ValueError):
+        return 0

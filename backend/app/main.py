@@ -16,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.v1 import (
+    account_ops,
     admin,
     admin_views,
     auth,
@@ -112,6 +113,8 @@ app.include_router(forum_actions.router)
 app.include_router(case_authorizations.router)
 app.include_router(feedback.router)
 app.include_router(notifications.router)
+app.include_router(account_ops.router)
+app.include_router(account_ops.admin_router)
 app.include_router(search.router)
 app.include_router(teacher_views.router)
 app.include_router(moderation.router)

@@ -47,6 +47,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.api.deps import DbSession, RequiredUser
 from app.models.resources import ForumGroup, ForumGroupMember, ForumPost
+from app.models.account_ops import UserPrivacySetting
 from app.models.teacher_ops import ForumJoinRequest, TeacherNotice
 from app.models.users import ScopeGrant, User, UserCapability
 from app.core.errors import PermissionDenied
@@ -641,13 +642,22 @@ def list_members(group_id: str, ctx: RequiredUser, db: DbSession) -> dict[str, A
         .order_by(ForumGroupMember.joined_at.asc())
     ).all()
 
+    # 隐私设置（M16）：关闭「在成员列表显示」的成员显示为「匿名成员」。
+    member_ids = [m.user_id for m, _u in rows]
+    hidden: set[str] = set()
+    if member_ids:
+        priv_rows = db.execute(
+            select(UserPrivacySetting).where(UserPrivacySetting.user_id.in_(member_ids))
+        ).scalars().all()
+        hidden = {p.user_id for p in priv_rows if not p.show_in_member_list}
+
     return {
         "total": len(rows),
         "group": {"id": group.id, "name": group.name},
         "items": [
             {
                 "user_id": m.user_id,
-                "display_name": u.display_name,
+                "display_name": "匿名成员" if m.user_id in hidden else u.display_name,
                 "role": m.role,
                 "joined_at": m.joined_at.isoformat() if m.joined_at else None,
             }

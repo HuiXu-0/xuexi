@@ -85,9 +85,110 @@ async function loadProfile() {
   }
 }
 
+/* ── 隐私设置（V1.0 M16）────────────────────────────────────
+ * 三个开关都有真实生效点：教师提醒 / 成员列表显示 / 案例推荐邀请。
+ */
+const privacy = ref({
+  allow_teacher_remind: true,
+  show_in_member_list: true,
+  allow_case_recommend: true,
+})
+const privacySaving = ref(false)
+const privacyError = ref('')
+
+async function loadPrivacy() {
+  if (!authStore.loggedIn) return
+  privacyError.value = ''
+  try {
+    const data = await apiFetch('/api/account/privacy')
+    privacy.value = {
+      allow_teacher_remind: !!data?.allow_teacher_remind,
+      show_in_member_list: !!data?.show_in_member_list,
+      allow_case_recommend: !!data?.allow_case_recommend,
+    }
+  } catch (err) {
+    privacyError.value = err?.message || '隐私设置读取失败'
+  }
+}
+
+async function savePrivacy() {
+  if (privacySaving.value) return
+  privacySaving.value = true
+  privacyError.value = ''
+  try {
+    const data = await apiFetch('/api/account/privacy', {
+      method: 'PUT',
+      body: { ...privacy.value },
+    })
+    privacy.value = {
+      allow_teacher_remind: !!data?.allow_teacher_remind,
+      show_in_member_list: !!data?.show_in_member_list,
+      allow_case_recommend: !!data?.allow_case_recommend,
+    }
+    showToast('隐私设置已保存。')
+  } catch (err) {
+    privacyError.value = err?.message || '隐私设置保存失败'
+    showToast(privacyError.value)
+  } finally {
+    privacySaving.value = false
+  }
+}
+
+/* ── 教师资格确认（V1.0 M16）────────────────────────────────
+ * 注册一律 student；教师身份由管理员核验后授予。
+ */
+const teacherConfirm = ref(null)
+const isTeacherRole = ref(false)
+const tcTeacherNo = ref('')
+const tcDepartment = ref('')
+const tcNote = ref('')
+const tcBusy = ref(false)
+const tcError = ref('')
+
+async function loadTeacherConfirmation() {
+  if (!authStore.loggedIn) return
+  try {
+    const data = await apiFetch('/api/account/teacher-confirmation/mine')
+    teacherConfirm.value = data?.item || null
+    isTeacherRole.value = !!data?.is_teacher
+  } catch (_) {
+    /* 读不到就不展示表单状态，不影响其他区块 */
+  }
+}
+
+async function submitTeacherConfirmation() {
+  tcError.value = ''
+  if (!tcTeacherNo.value.trim()) {
+    tcError.value = '请填写工号 / 教工编号。'
+    return
+  }
+  tcBusy.value = true
+  try {
+    const data = await apiFetch('/api/account/teacher-confirmation', {
+      method: 'POST',
+      body: {
+        teacher_no: tcTeacherNo.value.trim(),
+        department: tcDepartment.value.trim(),
+        note: tcNote.value.trim(),
+      },
+    })
+    showToast(data?.message || '教师资格确认申请已提交。')
+    tcTeacherNo.value = ''
+    tcDepartment.value = ''
+    tcNote.value = ''
+    await loadTeacherConfirmation()
+  } catch (err) {
+    tcError.value = err?.message || '提交失败'
+  } finally {
+    tcBusy.value = false
+  }
+}
+
 onMounted(() => {
   refreshProgress()
   loadProfile()
+  loadPrivacy()
+  loadTeacherConfirmation()
 })
 watch(() => feedbackBus.dataVersion, refreshProgress)
 
@@ -250,6 +351,81 @@ function onLogout() {
           </div>
           <p v-if="profileError" class="auth-case-note mt-12">{{ profileError }}</p>
           <p v-else-if="!authStore.loggedIn" class="auth-case-note mt-12">登录后可保存个人资料。</p>
+        </div>
+
+        <!-- 隐私设置（V1.0 M16）：每个开关都有真实生效点 -->
+        <div class="page-section">
+          <div class="page-section-head">
+            <div>
+              <h2>隐私设置</h2>
+              <p>关掉后对应操作会被服务端拒绝或隐藏，不只是界面上不显示。</p>
+            </div>
+          </div>
+          <div class="page-actions">
+            <label class="auth-check">
+              <input type="checkbox" v-model="privacy.allow_teacher_remind" /> 允许教师提醒我确认展示范围
+            </label>
+            <label class="auth-check">
+              <input type="checkbox" v-model="privacy.show_in_member_list" /> 在小组「成员列表」显示我的名称
+            </label>
+            <label class="auth-check">
+              <input type="checkbox" v-model="privacy.allow_case_recommend" /> 接受教师推荐我的案例
+            </label>
+          </div>
+          <div class="page-actions mt-12">
+            <button
+              class="solid-btn"
+              :disabled="!authStore.loggedIn || privacySaving"
+              @click="savePrivacy"
+            >
+              {{ privacySaving ? '正在保存…' : '保存隐私设置' }}
+            </button>
+          </div>
+          <p v-if="privacyError" class="auth-case-note mt-12">{{ privacyError }}</p>
+        </div>
+
+        <!-- 教师资格确认（V1.0 M16）：注册一律学生，教师由管理员核验授予 -->
+        <div class="page-section">
+          <div class="page-section-head">
+            <div>
+              <h2>教师资格确认</h2>
+              <p>教师身份由管理员核验后授予；通过后重新登录即可使用教师端。</p>
+            </div>
+          </div>
+
+          <p v-if="isTeacherRole" class="auth-case-note">当前账号已是教师身份。</p>
+          <p v-else-if="teacherConfirm && teacherConfirm.status === 'pending'" class="auth-case-note">
+            已提交教师资格确认申请（工号 {{ teacherConfirm.teacher_no }}），等待管理员核验。
+          </p>
+          <template v-else>
+            <p v-if="teacherConfirm && teacherConfirm.status === 'rejected'" class="auth-case-note">
+              上次申请未通过：{{ teacherConfirm.review_note || '未说明原因' }}。可修改后重新提交。
+            </p>
+            <div class="form-grid-two">
+              <div class="form-row">
+                <label for="tcTeacherNo">工号 / 教工编号</label>
+                <input id="tcTeacherNo" v-model="tcTeacherNo" />
+              </div>
+              <div class="form-row">
+                <label for="tcDepartment">院系 / 部门</label>
+                <input id="tcDepartment" v-model="tcDepartment" />
+              </div>
+            </div>
+            <div class="form-row">
+              <label for="tcNote">补充说明（可选）</label>
+              <textarea id="tcNote" v-model="tcNote" class="textarea-md"></textarea>
+            </div>
+            <div class="page-actions">
+              <button
+                class="solid-btn"
+                :disabled="!authStore.loggedIn || tcBusy"
+                @click="submitTeacherConfirmation"
+              >
+                {{ tcBusy ? '提交中…' : '提交教师资格确认申请' }}
+              </button>
+            </div>
+            <p v-if="tcError" class="auth-case-note mt-12">{{ tcError }}</p>
+          </template>
         </div>
 
         <div class="page-section">

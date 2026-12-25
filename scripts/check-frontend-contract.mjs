@@ -37,13 +37,19 @@ const routerFiles = fs
 /** 从 router 定义里提取 prefix + 路径，拼成完整路径 */
 const backendPaths = new Set()
 for (const src of routerFiles) {
-  const prefixM = src.match(/APIRouter\(\s*prefix\s*=\s*["']([^"']+)["']/)
-  const prefix = prefixM ? prefixM[1] : ''
-  for (const m of src.matchAll(/@router\.(get|post|put|delete|patch)\(\s*["']([^"']*)["']/g)) {
-    const method = m[1].toUpperCase()
-    let p = prefix + m[2]
-    p = p.replace(/\{[^}]+\}/g, '{}')
-    backendPaths.add(`${method} ${p}`)
+  // 一个文件里可以有多个 APIRouter（如 account_ops 的 router + admin_router、
+  // learning 的 router + agent_router）—— 按变量名逐个取 prefix，再匹配 @<变量名>.<method>
+  const decls = [...src.matchAll(/^\s*(\w+)\s*=\s*APIRouter\(\s*prefix\s*=\s*["']([^"']+)["']/gm)]
+    .map((m) => ({ name: m[1], prefix: m[2] }))
+  if (!decls.length) decls.push({ name: 'router', prefix: '' })
+  for (const { name, prefix } of decls) {
+    const re = new RegExp(`@${name}\\.(get|post|put|delete|patch)\\(\\s*["']([^"']*)["']`, 'g')
+    for (const m of src.matchAll(re)) {
+      const method = m[1].toUpperCase()
+      let p = prefix + m[2]
+      p = p.replace(/\{[^}]+\}/g, '{}')
+      backendPaths.add(`${method} ${p}`)
+    }
   }
 }
 

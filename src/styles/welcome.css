@@ -272,6 +272,12 @@
   .auth-show-password:hover { color: var(--green); }
   /* 字段级错误：直接贴在输入框下方，不需要用户滚到底部找提示条 */
   .auth-error { margin: 6px 0 0; color: var(--red); font-size: 10px; line-height: 1.6; }
+  /* 找回密码面板（V1.0 M16） */
+  .auth-reset-title { margin: 0 0 6px; font-size: 16px; }
+  .auth-reset-hint { margin: 0 0 14px; color: var(--text-faint); font-size: 10px; line-height: 1.7; }
+  .auth-reset-msg { margin: 8px 0 0; color: var(--green); font-size: 10px; line-height: 1.7; }
+  .auth-reset .outline-btn { margin-bottom: 14px; }
+  .auth-reset .welcome-link { display: inline-block; margin-top: 10px; }
   /* 注册时次要字段并排，压缩表单高度 */
   .auth-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
   .auth-options { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 4px 0 17px; color: var(--text-faint); font-size: 10px; }

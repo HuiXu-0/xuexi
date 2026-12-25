@@ -15,6 +15,8 @@ const remoteItems = ref([])
 function inferAuditType(action = '') {
   if (action.startsWith('account.assign') || action.startsWith('account.revoke')) return 'role'
   if (action.startsWith('account.')) return 'account'
+  // 账号恢复：密码重置申请审批 / 改密（V1.0 M16）
+  if (action.startsWith('auth.')) return 'account'
   if (action.startsWith('moderation.')) return 'content'
   if (action.startsWith('report.')) return 'content'
   if (action.startsWith('rule.')) return 'rule'

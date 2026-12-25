@@ -68,7 +68,109 @@ async function loadAccounts() {
   }
 }
 
-onMounted(loadAccounts)
+/* ── 待处理申请（V1.0 M16）：密码重置 + 教师资格确认 ──────
+ *
+ * 密码重置：管理员核验身份后批准 → 生成一次性重置码（只显示一次）。
+ * 教师资格确认：批准即授予 teacher 基础角色并通知本人。
+ */
+const resetRequests = ref([])
+const teacherConfirms = ref([])
+const requestError = ref('')
+const requestBusy = ref('')
+const issuedResetCode = ref('')
+
+async function loadRequests() {
+  requestError.value = ''
+  try {
+    const [rs, ts] = await Promise.all([
+      apiFetch('/api/admin/password-reset-requests?status=pending'),
+      apiFetch('/api/admin/teacher-confirmations?status=pending'),
+    ])
+    resetRequests.value = rs?.items || []
+    teacherConfirms.value = ts?.items || []
+  } catch (err) {
+    requestError.value = err?.message || '待处理申请读取失败'
+  }
+}
+
+async function approveReset(item) {
+  requestBusy.value = item.id
+  requestError.value = ''
+  try {
+    const data = await apiFetch(
+      `/api/admin/password-reset-requests/${encodeURIComponent(item.id)}/approve`,
+      { method: 'POST' }
+    )
+    issuedResetCode.value = data?.code || ''
+    showToast('已生成一次性重置码，请线下交给本人。')
+    await loadRequests()
+  } catch (err) {
+    requestError.value = err?.message || '批准失败'
+  } finally {
+    requestBusy.value = ''
+  }
+}
+
+async function rejectReset(item) {
+  const reason = window.prompt('拒绝原因（核验未通过的理由）', '核验未通过')
+  if (reason === null) return
+  requestBusy.value = item.id
+  requestError.value = ''
+  try {
+    await apiFetch(
+      `/api/admin/password-reset-requests/${encodeURIComponent(item.id)}/reject`,
+      { method: 'POST', body: { reason } }
+    )
+    showToast('已拒绝该重置申请。')
+    await loadRequests()
+  } catch (err) {
+    requestError.value = err?.message || '操作失败'
+  } finally {
+    requestBusy.value = ''
+  }
+}
+
+async function approveTeacherConfirm(item) {
+  requestBusy.value = item.id
+  requestError.value = ''
+  try {
+    await apiFetch(
+      `/api/admin/teacher-confirmations/${encodeURIComponent(item.id)}/approve`,
+      { method: 'POST' }
+    )
+    showToast('已确认教师资格并授予教师角色。')
+    await loadRequests()
+    await loadAccounts()
+  } catch (err) {
+    requestError.value = err?.message || '确认失败'
+  } finally {
+    requestBusy.value = ''
+  }
+}
+
+async function rejectTeacherConfirm(item) {
+  const reason = window.prompt('拒绝原因（例如工号核验未通过）', '工号核验未通过')
+  if (reason === null) return
+  requestBusy.value = item.id
+  requestError.value = ''
+  try {
+    await apiFetch(
+      `/api/admin/teacher-confirmations/${encodeURIComponent(item.id)}/reject`,
+      { method: 'POST', body: { reason } }
+    )
+    showToast('已拒绝该教师资格确认申请。')
+    await loadRequests()
+  } catch (err) {
+    requestError.value = err?.message || '操作失败'
+  } finally {
+    requestBusy.value = ''
+  }
+}
+
+onMounted(() => {
+  loadAccounts()
+  loadRequests()
+})
 
 const accounts = remoteUsers
 
@@ -327,6 +429,57 @@ async function confirm({ reason, caseNo }) {
 
       <div v-if="!filtered.length && !loading" class="page-empty">当前筛选条件下没有账号。</div>
     </template>
+
+    <!-- 待处理申请（V1.0 M16）：密码重置 / 教师资格确认 -->
+    <div class="page-section-head mt-18">
+      <div>
+        <h3>待处理申请</h3>
+        <p>密码重置（核验后发一次性码）与教师资格确认。批准 / 拒绝都会写审计并通知本人。</p>
+      </div>
+      <button class="mini-btn" @click="loadRequests">刷新申请</button>
+    </div>
+
+    <p v-if="requestError" class="auth-case-note">{{ requestError }}</p>
+    <p v-if="issuedResetCode" class="auth-case-note">
+      一次性重置码（只显示这一次，请线下交给本人）：<strong>{{ issuedResetCode }}</strong>
+    </p>
+
+    <div v-if="!resetRequests.length && !teacherConfirms.length && !requestError" class="page-empty">
+      当前没有待处理的重置申请或教师资格确认。
+    </div>
+
+    <div v-for="r in resetRequests" :key="'pr-' + r.id" class="page-list-row">
+      <div class="page-list-content">
+        <strong>密码重置申请 · {{ r.display_name || r.user_id }}</strong>
+        <p>{{ r.email || '—' }} · 申请于 {{ (r.requested_at || '').slice(0, 16).replace('T', ' ') }}</p>
+        <div class="page-actions mt-12">
+          <button class="mini-btn" :disabled="requestBusy === r.id" @click="approveReset(r)">
+            核验通过 · 生成重置码
+          </button>
+          <button class="mini-btn is-danger" :disabled="requestBusy === r.id" @click="rejectReset(r)">
+            拒绝
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div v-for="t in teacherConfirms" :key="'tc-' + t.id" class="page-list-row">
+      <div class="page-list-content">
+        <strong>教师资格确认 · {{ t.display_name || t.user_id }}</strong>
+        <p>
+          工号 {{ t.teacher_no }} · {{ t.department || '未填院系' }}
+          <span v-if="t.note"> · {{ t.note }}</span>
+        </p>
+        <div class="page-actions mt-12">
+          <button class="mini-btn" :disabled="requestBusy === t.id" @click="approveTeacherConfirm(t)">
+            确认并授予教师角色
+          </button>
+          <button class="mini-btn is-danger" :disabled="requestBusy === t.id" @click="rejectTeacherConfirm(t)">
+            拒绝
+          </button>
+        </div>
+      </div>
+    </div>
 
     <div class="page-section-head mt-18">
       <div>

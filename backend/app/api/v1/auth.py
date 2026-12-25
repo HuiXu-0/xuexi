@@ -13,6 +13,8 @@ token 只携带身份标识，角色在每次请求时从数据库重新解析
 
 from __future__ import annotations
 
+import uuid
+from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
@@ -22,9 +24,11 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.api.deps import DbSession, RequiredUser
+from app.models.account_ops import PasswordResetRequest
 from app.models.users import User, UserRole
 from app.services import registration_service as reg
-from app.services.auth_service import create_access_token, verify_password
+from app.services.audit_service import record_audit
+from app.services.auth_service import create_access_token, hash_password, verify_password
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -173,3 +177,127 @@ def me(ctx: RequiredUser, db: DbSession) -> MeResponse:
         role_codes=ctx.role_codes,
         capabilities=list(ctx.capabilities.keys()),
     )
+
+
+# ══════════════════════════════════════════════════════════════
+# 账号恢复（V1.0 M16）
+#
+# 没有邮件服务，所以走「线下核验 + 一次性码」：
+#   ① 用户在登录页点「忘记密码」→ 登记一条重置申请
+#   ② 管理员在管理端看到申请 → 核验身份后批准 → 生成一次性重置码（30 分钟有效）
+#   ③ 用户凭码设置新密码
+#
+# 三条规矩：
+#   · 申请接口**不暴露账号是否存在**（无论查没查到都返回同一句话）
+#   · 码只能用一次、会过期
+#   · 改密后旧 token 立即失效（users.password_changed_at）
+# ══════════════════════════════════════════════════════════════
+RESET_CODE_TTL_MINUTES = 30
+
+
+class PasswordResetRequestBody(BaseModel):
+    account: str = Field(min_length=1, max_length=128, description="邮箱或用户名")
+    note: str = Field(default="", max_length=500)
+
+
+class PasswordResetConfirmBody(BaseModel):
+    account: str = Field(min_length=1, max_length=128)
+    code: str = Field(min_length=1, max_length=32)
+    new_password: str = Field(min_length=1, max_length=128)
+
+
+@router.post("/password-reset/request")
+def password_reset_request(
+    payload: PasswordResetRequestBody, db: DbSession
+) -> dict[str, Any]:
+    """登记一条密码重置申请。
+
+    **不暴露账号是否存在** —— 无论有没有这个账号，都返回同一句话。
+    同一账号已有待处理/已批准的申请时不再新建（不刷屏）。
+    """
+    account = payload.account.strip()
+    for user in _find_login_candidates(db, account):
+        if user.status != "active":
+            continue
+        existing = db.execute(
+            select(PasswordResetRequest).where(
+                PasswordResetRequest.user_id == user.id,
+                PasswordResetRequest.status.in_(("pending", "approved")),
+            )
+        ).scalars().first()
+        if existing is None:
+            db.add(
+                PasswordResetRequest(
+                    id=f"pr_{uuid.uuid4().hex[:12]}",
+                    user_id=user.id,
+                    status="pending",
+                    note=payload.note.strip(),
+                    requested_at=datetime.now(),
+                )
+            )
+            db.commit()
+        break
+
+    return {
+        "message": "如果该账号存在，重置申请已登记。请联系管理员核验身份后获取一次性重置码。"
+    }
+
+
+@router.post("/password-reset/confirm")
+def password_reset_confirm(
+    payload: PasswordResetConfirmBody, db: DbSession
+) -> dict[str, Any]:
+    """用一次性重置码设置新密码。
+
+    - 码只能用一次；过期（30 分钟）即失效
+    - 新密码走与注册相同的强度校验
+    - 改密后旧 token 立即失效
+    """
+    new_password = reg.validate_password(payload.new_password)
+    account = payload.account.strip()
+    now = datetime.now()
+
+    matched: tuple[User, PasswordResetRequest] | None = None
+    for user in _find_login_candidates(db, account):
+        rows = db.execute(
+            select(PasswordResetRequest)
+            .where(
+                PasswordResetRequest.user_id == user.id,
+                PasswordResetRequest.status == "approved",
+            )
+            .order_by(PasswordResetRequest.reviewed_at.desc())
+        ).scalars().all()
+        for req in rows:
+            if (
+                req.code_hash
+                and req.code_expires_at is not None
+                and req.code_expires_at >= now
+                and verify_password(payload.code.strip(), req.code_hash)
+            ):
+                matched = (user, req)
+                break
+        if matched is not None:
+            break
+
+    if matched is None:
+        raise HTTPException(
+            status_code=400, detail="重置码不正确或已过期，请重新向管理员申请。"
+        )
+
+    user, req = matched
+    user.password_hash = hash_password(new_password)
+    user.password_changed_at = now
+    user.updated_at = now
+    req.status = "used"
+    req.used_at = now
+    record_audit(
+        db,
+        actor_type="user",
+        actor_id=user.id,
+        action="auth.password_reset",
+        target_type="user",
+        target_id=user.id,
+        reason="使用一次性重置码重置密码",
+        result="密码已重置，旧登录凭证立即失效",
+    )
+    return {"message": "密码已重置，请用新密码登录。"}

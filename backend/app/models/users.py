@@ -50,6 +50,8 @@ class User(Base):
     # 违规计数与限制（设计书 §7.2 账号管理）
     violations: Mapped[int] = mapped_column(nullable=False, default=0)
     restriction: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # 最近一次改密时间：改密后，签发早于此的旧 token 立即失效（M16 账号恢复）
+    password_changed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.now)
     updated_at: Mapped[datetime] = mapped_column(
