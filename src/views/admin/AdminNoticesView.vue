@@ -1,48 +1,8 @@
 <script setup>
-import { nextTick, onMounted, ref } from 'vue'
 import AdminShell from '../../components/AdminShell.vue'
-import { useApiList } from '../../composables/useApiList.js'
-import { apiFetch } from '../../services/api.js'
-import { showToast } from '../../composables/useToast.js'
+import { useAdminNoticesViewModel } from '../../viewmodels/views/admin/AdminNoticesViewModel.js'
 
-const { items, loading, error, load } = useApiList('/api/admin/notices')
-const showForm = ref(false)
-const saving = ref(false)
-const title = ref('')
-const body = ref('')
-const saveError = ref('')
-onMounted(load)
-const toggleButton = ref(null)
-const titleField = ref(null)
-function toggleForm() {
-  showForm.value = !showForm.value
-  nextTick(() => (showForm.value ? titleField : toggleButton).value?.focus())
-}
-
-async function saveDraft() {
-  if (saving.value || !title.value.trim() || !body.value.trim()) return
-  saving.value = true
-  saveError.value = ''
-  try {
-    await apiFetch('/api/resources', {
-      method: 'POST',
-      body: {
-        resource_type: 'official_notice', title: title.value.trim(), body: body.value.trim(),
-        visibility: 'campus', source_type: 'official',
-      },
-    })
-    title.value = ''
-    body.value = ''
-    toggleForm()
-    showToast('已保存为草稿，尚未发布。')
-    await load()
-  } catch (err) {
-    saveError.value = err?.message || '保存结果未确认，请核对列表后重试。'
-  } finally {
-    saving.value = false
-    if (!showForm.value) nextTick(() => toggleButton.value?.focus())
-  }
-}
+const { items, loading, error, load, showForm, saving, title, body, saveError, toggleButton, titleField, toggleForm, saveDraft } = useAdminNoticesViewModel()
 </script>
 
 <template>

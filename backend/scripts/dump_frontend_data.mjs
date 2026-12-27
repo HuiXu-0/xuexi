@@ -2,7 +2,7 @@
  * 把前端的静态数据模块导出成 JSON，供 Python 的 migrate_seed.py 使用。
  *
  * 为什么需要这一步：
- * 前端数据在 `src/data/*.js` 里，是 ES 模块。**Python 无法执行 .js**
+ * 前端数据在 `src/models/data/*.js` 里，是 ES 模块。**Python 无法执行 .js**
  * （`importlib.util.spec_from_file_location` 对 .js 返回 None，
  *  因为 Python 没有 JS 加载器）。而 Node 原生支持 ESM
  * （package.json 里已有 "type": "module"），所以由 Node 导出、Python 读取。
@@ -26,10 +26,10 @@ const fe = (rel) => pathToFileURL(resolve(REPO_ROOT, rel)).href
 
 /* 前端数据模块。teacher.js 内部 import 了 ./dict.js，Node 会自动解析。 */
 const modules = {
-  pages: await import(fe('src/data/pages.js')),
-  content: await import(fe('src/data/content.js')),
-  dict: await import(fe('src/data/dict.js')),
-  teacher: await import(fe('src/data/teacher.js')),
+  pages: await import(fe('src/models/data/pages.js')),
+  content: await import(fe('src/models/data/content.js')),
+  dict: await import(fe('src/models/data/dict.js')),
+  teacher: await import(fe('src/models/data/teacher.js')),
 }
 
 /* 模块命名空间对象转成普通对象（丢掉 Symbol 键） */

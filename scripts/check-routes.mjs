@@ -13,8 +13,8 @@ const root = path.resolve(process.cwd())
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8')
 
 const router = read('src/router/index.js')
-const auth = read('src/stores/auth.js')
-const dict = read('src/data/dict.js')
+const auth = read('src/models/stores/auth.js')
+const dict = read('src/models/data/dict.js')
 
 /* 1. 路由里定义的所有 name */
 const routeNames = [...router.matchAll(/name:\s*'([a-zA-Z]+)'/g)].map((m) => m[1])

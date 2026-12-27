@@ -1,5 +1,5 @@
 import { computed, ref } from 'vue'
-import { apiFetch } from '../services/api.js'
+import { apiFetch } from '../models/services/api.js'
 
 // 刷新会取消旧请求的界面更新；追加失败不丢掉之前已读到的页。
 export function useApiList(path, { limit = 100 } = {}) {

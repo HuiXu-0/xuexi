@@ -1,16 +1,10 @@
 <script setup>
-import { onMounted } from 'vue'
 import SiteHeader from '../components/SiteHeader.vue'
 import SiteFooter from '../components/SiteFooter.vue'
 import MobileTabBar from '../components/MobileTabBar.vue'
-import { authStore } from '../stores/auth.js'
-import { syncAuthMe } from '../services/api.js'
+import { usePlatformLayoutViewModel } from '../viewmodels/layouts/PlatformLayoutViewModel.js'
 
-onMounted(() => {
-  if (authStore.loggedIn) {
-    syncAuthMe({ timeout: 3000 }).catch(() => null)
-  }
-})
+usePlatformLayoutViewModel()
 </script>
 
 <template>

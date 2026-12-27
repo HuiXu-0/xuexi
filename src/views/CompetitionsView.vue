@@ -1,59 +1,9 @@
 <script setup>
-const localMode = import.meta.env.DEV
-import { readResource, resourceRevision } from '../services/resourceActions.js'
-import { onMounted, ref, computed, watch } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import EmptyState from '../components/EmptyState.vue'
-import {
-  competitionFilters,
-  competitionStatusOptions,
-  competitionChecklist,
-} from '../data/pages.js'
-import { showToast } from '../composables/useToast.js'
-import { openCreateForm } from '../composables/useModal.js'
-import { createSchemas } from '../data/createSchemas.js'
-import { useApiList } from '../composables/useApiList.js'
-import { mapResourceCard } from '../services/resourceCard.js'
+import { useCompetitionsViewModel } from '../viewmodels/views/CompetitionsViewModel.js'
 
-const category = ref('all')
-const status = ref('all')
-const query = ref('')
-
-const {
-  items: backendItems,
-  error: listError,
-  loading: listLoading,
-  load: loadList,
-} = useApiList('/api/resources?resource_type=competition&scope=published')
-
-onMounted(loadList)
-
-watch(resourceRevision, loadList)
-const allItems = computed(() => backendItems.value.map(card => mapResourceCard(card, 'competition')))
-
-const visible = computed(() => {
-  const q = query.value.trim().toLowerCase()
-  return allItems.value.filter((c) => {
-    const matchCat = category.value === 'all' || c.category === category.value
-    const matchStatus = status.value === 'all' || c.status === status.value
-    const matchQuery = !q || `${c.title} ${c.desc} ${c.keywords}`.toLowerCase().includes(q)
-    return matchCat && matchStatus && matchQuery
-  })
-})
-
-/** 空状态操作：清掉全部筛选条件 */
-function resetFilter() {
-  category.value = 'all'
-  status.value = 'all'
-  query.value = ''
-  showToast('已清除筛选条件，显示全部竞赛线索。')
-}
-
-/** 空状态操作：直接打开提交竞赛线索表单 */
-function openCreateCompetition(event) {
-  openCreateForm('competition', createSchemas, event)
-}
-
+const { localMode, category, status, query, listError, listLoading, loadList, visible, resetFilter, openCreateCompetition, readResource, competitionFilters, competitionStatusOptions, competitionChecklist } = useCompetitionsViewModel()
 </script>
 
 <template>

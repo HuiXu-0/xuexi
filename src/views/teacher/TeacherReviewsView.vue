@@ -1,9 +1,7 @@
 <script setup>
-import { onMounted } from 'vue'
-import { useApiList } from '../../composables/useApiList.js'
-const { items, loading, error, load } = useApiList('/api/teacher/authorizations')
-const states = { accepted: '已接受', modified: '已调整授权范围', pending: '等待作者确认', confirmed: '已确认', approved: '已同意', rejected: '已拒绝', revoked: '已撤回', withdrawn: '已撤回', changes_requested: '需要修改' }
-onMounted(load)
+import { useTeacherReviewsViewModel } from '../../viewmodels/views/teacher/TeacherReviewsViewModel.js'
+
+const { items, loading, error, load, states } = useTeacherReviewsViewModel()
 </script>
 
 <template>

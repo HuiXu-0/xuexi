@@ -16,9 +16,9 @@ const read = (p) => fs.readFileSync(path.join(root, p), 'utf8')
 const docOntology = read('校园学习资源共享平台_三大Agent可执行设计与领域本体_V1.0.md')
 const docArch = read('三大Agent技术架构与详细设计.md')
 const docReview = read('B8E5A7AgentA1E6B680E6A9B8E6B4BDE6B69EE8BEAE%A1.md')
-const dict = read('src/data/dict.js')
-const contract = read('src/services/agentContract.js')
-const runtime = read('src/services/agentRuntime.js')
+const dict = read('src/models/data/dict.js')
+const contract = read('src/models/services/agentContract.js')
+const runtime = read('src/models/services/agentRuntime.js')
 
 let problems = 0
 const note = (level, title, detail) => {
@@ -128,7 +128,7 @@ if (!contract.includes('partial') && !contract.includes('safe_fallback')) {
 
 /* 检索层是否已在代码里存在 */
 console.log('\n=== 4. 共享检索层：三份文档一致主张，代码是否具备 ===\n')
-const hasSearchService = fs.existsSync(path.join(root, 'src/services/resourceSearch.js'))
+const hasSearchService = fs.existsSync(path.join(root, 'src/models/services/resourceSearch.js'))
 console.log(`前端是否存在独立的检索服务模块：${hasSearchService ? '有' : '无'}`)
 console.log(`当前检索逻辑位置：src/composables/useSearch.js（前端本地索引，直接扫 data/*.js）`)
 note('⚠', '文档的 ResourceSearchService 在前端无对应物', [
@@ -204,7 +204,7 @@ if (planSample.includes('"assumptions": [')) {
 }
 
 console.log('\n=== 8. 与项目已有实现的衔接点 ===\n')
-const adminStoreExists = fs.existsSync(path.join(root, 'src/stores/admin.js'))
+const adminStoreExists = fs.existsSync(path.join(root, 'src/models/stores/admin.js'))
 console.log(`管理员统一动作层 stores/admin.js：${adminStoreExists ? '已实现（applyAdminAction，理由必填 + 自动审计）' : '无'}`)
 console.log('→ 文档 §5.7「模型分析结果与内容状态流转必须分开」与本项目已实现的动作层方向一致')
 console.log('→ 文档 §5.10 审计字段（case_id / rule_version / model_version / prompt_version）')

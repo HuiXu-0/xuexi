@@ -1,6 +1,6 @@
 import { computed, ref, watch } from 'vue'
-import { authStore } from '../stores/auth.js'
-import { apiFetch } from '../services/api.js'
+import { authStore } from '../models/stores/auth.js'
+import { apiFetch } from '../models/services/api.js'
 import { showToast } from './useToast.js'
 
 // 同一会话的首页、笔记和阅读器共用一个收藏列表。切换身份立即丢弃旧响应。

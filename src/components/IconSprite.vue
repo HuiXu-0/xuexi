@@ -1,5 +1,7 @@
 <script setup>
-// 全站 SVG 图标精灵，App.vue 中渲染一次即可
+import { useIconSpriteViewModel } from '../viewmodels/components/IconSpriteViewModel.js'
+
+useIconSpriteViewModel()
 </script>
 
 <template>

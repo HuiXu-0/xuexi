@@ -1,9 +1,9 @@
-import router from '../router/index.js'
-import { apiFetch } from '../services/api.js'
-import { resourceRevision, submitRevision } from '../services/resourceActions.js'
-import { showToast } from '../composables/useToast.js'
-import { bumpForumData } from './forumBus.js'
-import { bumpFeedbackData } from './feedbackBus.js'
+import router from '../../router/index.js'
+import { apiFetch } from '../../models/services/api.js'
+import { resourceRevision, submitRevision } from '../../models/services/resourceActions.js'
+import { showToast } from '../../composables/useToast.js'
+import { bumpForumData } from '../../models/stores/forumBus.js'
+import { bumpFeedbackData } from '../../models/stores/feedbackBus.js'
 
 function normalizeVisibility(raw) {
   if (raw === 'personal' || raw === 'private') return 'private'

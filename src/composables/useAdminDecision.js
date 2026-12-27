@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { apiFetch } from '../services/api.js'
+import { apiFetch } from '../models/services/api.js'
 import { showToast } from './useToast.js'
 
 /** 专用处置接口在同一事务写业务与审计，无需再调用通用审计接口。 */

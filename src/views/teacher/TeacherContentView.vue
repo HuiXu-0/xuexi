@@ -1,11 +1,7 @@
 <script setup>
-import { computed, onMounted } from 'vue'
-import { authStore } from '../../stores/auth.js'
-import { useApiList } from '../../composables/useApiList.js'
+import { useTeacherContentViewModel } from '../../viewmodels/views/teacher/TeacherContentViewModel.js'
 
-const allowed = computed(() => authStore.role === 'admin' || authStore.contentAdmin)
-const { loading, items, load, error } = useApiList('/api/teacher/notices')
-onMounted(() => { if (allowed.value) load() })
+const { allowed, loading, items, load, error } = useTeacherContentViewModel()
 </script>
 
 <template>

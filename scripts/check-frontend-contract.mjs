@@ -121,13 +121,16 @@ note(`已核对 ${checked} 处前端接口调用`)
  *   - 论坛                          → 是 forum_posts 表 → GET /api/forum/posts
  * 早前这里对五个页面一律要求 `/api/resources` —— 论坛页照做就是拿
  * 资源接口冒充帖子接口，列表里显示的全是学习资源而不是帖子。
+ *
+ * M21（MVVM）起接口调用与 onMounted 都在 ViewModel 里、不在 .vue 里 ——
+ * 所以这里核对的是每个 View 对应的 VM 文件（映射规则见 src/contracts/layers.js）。
  */
 const LIST_VIEWS = [
-  ['src/views/NotesView.vue', '学习笔记', /\/api\/resources/],
-  ['src/views/ResourcesView.vue', '外部资源', /\/api\/resources/],
-  ['src/views/CasesView.vue', '实践案例', /\/api\/resources/],
-  ['src/views/CompetitionsView.vue', '竞赛', /\/api\/resources/],
-  ['src/views/ForumView.vue', '论坛', /\/api\/forum\//],
+  ['src/viewmodels/views/NotesViewModel.js', '学习笔记', /\/api\/resources/],
+  ['src/viewmodels/views/ResourcesViewModel.js', '外部资源', /\/api\/resources/],
+  ['src/viewmodels/views/CasesViewModel.js', '实践案例', /\/api\/resources/],
+  ['src/viewmodels/views/CompetitionsViewModel.js', '竞赛', /\/api\/resources/],
+  ['src/viewmodels/views/ForumViewModel.js', '论坛', /\/api\/forum\//],
 ]
 for (const [file, label, apiPattern] of LIST_VIEWS) {
   const full = path.join(root, file)
@@ -147,13 +150,13 @@ for (const [file, label, apiPattern] of LIST_VIEWS) {
 }
 
 /* ── 5. 错误信封：前端必须能显示后端的 detail ──────── */
-const apiJs = read('src/services/api.js')
+const apiJs = read('src/models/services/api.js')
 if (!/data\?\.error/.test(apiJs)) {
-  fail('src/services/api.js 不读 data.error —— 后端的结构化错误无法呈现')
+  fail('src/models/services/api.js 不读 data.error —— 后端的结构化错误无法呈现')
 }
 if (!/data\?\.detail|\.detail/.test(apiJs)) {
   fail(
-    'src/services/api.js 不读 data.detail —— 后端 35 处 HTTPException 的中文说明会全部丢失',
+    'src/models/services/api.js 不读 data.detail —— 后端 35 处 HTTPException 的中文说明会全部丢失',
   )
 }
 
@@ -169,7 +172,8 @@ for (const src of routerFiles) {
     backendActions.add(m[1] + '*')
   }
 }
-const auditView = read('src/views/admin/AdminAuditView.vue')
+// 审计分类器在 AdminAudit 的 ViewModel 里（M21 起 .vue 不再放逻辑）
+const auditView = read('src/viewmodels/views/admin/AdminAuditViewModel.js')
 const prefixes = [...auditView.matchAll(/startsWith\(['"]([^'"]+)['"]\)/g)].map((m) => m[1])
 const uncovered = [...backendActions].filter((a) => {
   if (a.endsWith('*')) {
@@ -189,7 +193,7 @@ note(`后端审计 action 共 ${backendActions.size} 种，前端分类前缀 ${
 /* ── 7. 前端不得再有「按角色取演示账号」的假身份 ───── */
 if (/DEMO_ACCOUNTS/.test(apiJs)) {
   fail(
-    'src/services/api.js 仍在用 DEMO_ACCOUNTS 按角色取演示账号 —— ' +
+    'src/models/services/api.js 仍在用 DEMO_ACCOUNTS 按角色取演示账号 —— ' +
       '真实账号体系下必须换成用户实际登录/注册返回的 token',
   )
 }

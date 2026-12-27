@@ -1,7 +1,7 @@
 <script setup>
-import { useToast } from '../composables/useToast.js'
+import { useToastHostViewModel } from '../viewmodels/components/ToastHostViewModel.js'
 
-const toast = useToast()
+const { toast } = useToastHostViewModel()
 </script>
 
 <template>

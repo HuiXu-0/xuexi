@@ -5,7 +5,7 @@ import { reactive } from 'vue'
  *
  * ## 为什么需要它
  *
- * 创建小组、发帖、加入小组的**提交入口在全局**（`stores/createActions.js`，
+ * 创建小组、发帖、加入小组的**提交入口在全局**（`viewmodels/shared/createActions.js`，
  * 由 `ModalHost` 统一处理表单），而**列表在 `ForumView.vue`** 里。
  * 提交方拿不到列表的引用，列表也没法直接调用提交方。
  *

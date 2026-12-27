@@ -1,8 +1,8 @@
 import { reactive } from 'vue'
-import { typeLabels } from '../data/content.js'
-import { visibilityMeta } from '../data/dict.js'
-import { agentRequest } from '../services/api.js'
-import { AGENT_STATUS } from '../services/agentContract.js'
+import { typeLabels } from '../models/data/content.js'
+import { visibilityMeta } from '../models/data/dict.js'
+import { agentRequest } from '../models/services/api.js'
+import { AGENT_STATUS } from '../models/services/agentContract.js'
 
 const searchState = reactive({
   query: '',

@@ -1,5 +1,5 @@
-import { notes, cases, resources, competitionTimeline, forumGroups } from '../data/pages.js'
-import { typeLabels } from '../data/content.js'
+import { notes, cases, resources, competitionTimeline, forumGroups } from '../models/data/pages.js'
+import { typeLabels } from '../models/data/content.js'
 
 /**
  * 内容关联（设计书 §9.3）。

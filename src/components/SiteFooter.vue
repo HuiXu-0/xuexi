@@ -1,6 +1,8 @@
 <script setup>
 import AppIcon from './AppIcon.vue'
-import { footerLinks } from '../data/content.js'
+import { useSiteFooterViewModel } from '../viewmodels/components/SiteFooterViewModel.js'
+
+const { footerLinks } = useSiteFooterViewModel()
 </script>
 
 <template>

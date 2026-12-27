@@ -1,6 +1,5 @@
 import { ref } from 'vue'
 import { apiFetch } from './api.js'
-import router from '../router/index.js'
 
 export const resourceRevision = ref(0)
 
@@ -28,19 +27,4 @@ export async function submitRevision(card) {
     // 网络中断也可能是响应丢失；重试沿用已保存的版本号。
     return `草稿已保存，送审未能确认：${err.message}。请刷新查看状态或重试送审。`
   }
-}
-
-// 详情是当前列表的一个历史记录。后退只关闭阅读器，不销毁筛选、搜索和滚动位置。
-let opener = null
-export function readResource(id, event) {
-  if (!id) return
-  opener = event?.currentTarget || document.activeElement
-  const { path, query, hash } = router.currentRoute.value
-  return router.push({ path, query: { ...query, read: id }, hash, state: { fromList: true } })
-}
-
-export function takeReaderOpener() {
-  const el = opener
-  opener = null
-  return el
 }

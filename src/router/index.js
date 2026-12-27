@@ -1,7 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import PlatformLayout from '../layouts/PlatformLayout.vue'
 import WelcomeLayout from '../layouts/WelcomeLayout.vue'
-import { restoreAuth, canAccess, denyReason } from '../stores/auth.js'
+import { restoreAuth, canAccess, denyReason } from '../models/stores/auth.js'
 import { showToast } from '../composables/useToast.js'
 
 const routes = [

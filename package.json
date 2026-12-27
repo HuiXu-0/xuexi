@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "npm run check:all && vite build && node scripts/generate-404.js",
     "build:local": "vite build && node scripts/generate-404.js",
-    "check:all": "node scripts/check-routes.mjs && node scripts/check-assets.mjs && node scripts/check-frontend-contract.mjs && node scripts/check-vocab.mjs",
+    "check:all": "node scripts/check-layers.mjs && node scripts/check-routes.mjs && node scripts/check-assets.mjs && node scripts/check-frontend-contract.mjs && node scripts/check-vocab.mjs",
     "check:routes": "node scripts/check-routes.mjs",
     "check:assets": "node scripts/check-assets.mjs",
     "check:widths": "node scripts/check-widths.mjs",
@@ -18,7 +18,8 @@
     "verify:teacher": "node scripts/verify-teacher.mjs",
     "verify:admin": "node scripts/verify-admin.mjs",
     "shot": "node scripts/shot.mjs",
-    "check:contract": "node scripts/check-frontend-contract.mjs"
+    "check:contract": "node scripts/check-frontend-contract.mjs",
+    "check:layers": "node scripts/check-layers.mjs"
   },
   "dependencies": {
     "vue": "^3.5.13",

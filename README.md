@@ -30,47 +30,37 @@ npm run preview  # 预览构建产物
 - FastAPI + SQLAlchemy 2 + MySQL 8.4 后端
 - JWT 登录、服务端角色/能力权限、Agent 统一 envelope
 
-## 目录结构
+## 目录结构（MVVM 分层：View / ViewModel / Model）
+
+> 分层规则、接口契约与迭代规约见 [docs/architecture/mvvm.md](docs/architecture/mvvm.md)；
+> 由 `npm run check:layers`（已并入 `npm run build`）强制校验依赖方向与模板契约。
 
 ```
 src/
-├── main.js                 应用入口
-├── App.vue                 应用外壳：全局事件委托 + 路由转场
-├── router/index.js         前端路由，全部懒加载
-├── styles/main.css         平台共享样式
-├── services/               HTTP、Agent 契约与运行时
-├── data/                   静态演示数据，模板通过 v-for 渲染
-│   ├── content.js          首页内容、导航、页脚、通知
-│   ├── pages.js            各子页内容（论坛/笔记/竞赛/资源/案例…）
-│   ├── details.js          详情弹窗、规则弹窗、反馈表单定义
-│   └── createSchemas.js    动态表单的字段定义
-├── composables/
-│   ├── useToast.js         Toast 状态
-│   ├── useModal.js         弹窗状态 + FLIP 展开/收起动画
-│   ├── useAdminDecision.js 反馈、举报、申诉的处置与回读
-│   └── useSearch.js        后端搜索与本地降级
-├── stores/
-│   ├── demo.js             本地演示状态：Agent 开关、加入/收藏、新建内容
-│   └── createActions.js    按表单类型提交到服务端
-├── components/
-    ├── IconSprite.vue      SVG 图标精灵（原页面 22 个 symbol）
-    ├── AppIcon.vue         <svg><use :href="#name"/></svg> 封装
-    ├── SiteHeader.vue      顶栏 + 导航 + 通知浮层
-    ├── SiteFooter.vue      页脚
-    ├── ModalHost.vue       弹窗（详情/规则/表单/条目详情四种内容）
-    ├── ToastHost.vue       提示条
-    └── HeroCanvas.vue      首页粒子网络动画
-└── views/                  平台、教师端与管理端页面
-    ├── HomeView.vue        通知 / Hero / 搜索结果 / 竞赛 / 学习发现 / 小组 / 反馈
-    ├── ForumView.vue       学习论坛
-    ├── NotesView.vue       学习笔记
-    ├── CompetitionsView.vue 竞赛资源
-    ├── ResourcesView.vue   资源导航
-    ├── CasesView.vue       优秀案例
-    ├── ProfileView.vue     个人中心
-    ├── PlannerView.vue     个人学习规划
-    ├── teacher/            教师工作台各模块
-    └── admin/              管理员控制台各模块
+├── main.js                 应用入口（装配：挂路由 + 主题/设备初始化）
+├── App.vue                 View · 应用外壳（导组件 + 调 AppViewModel）
+├── router/index.js         路由（URL ↔ View，全部懒加载）
+├── contracts/              层间契约
+│   ├── layers.js           机器可读的层定义与允许依赖（check:layers 读它）
+│   └── dto.js              跨层数据形状（ResourceCard / UserContext / AgentEnvelope …）
+├── views/                  View · 页面（只有：组件导入 + useXxxViewModel() + 模板）
+│   ├── HomeView.vue / ForumView.vue / NotesView.vue / …
+│   ├── teacher/            教师端页面
+│   └── admin/              管理员控制台页面
+├── components/             View · 可复用组件（有逻辑的组件也有自己的 VM）
+├── layouts/                View · 两套布局（PlatformLayout / WelcomeLayout）
+├── viewmodels/             ViewModel · 状态与交互（固定契约：useXxxViewModel() 返回扁平对象）
+│   ├── views/              与 src/views 同构的页面 VM（ForumViewModel.js …）
+│   ├── components/         组件 VM（SiteHeaderViewModel / ModalHostViewModel …）
+│   ├── layouts/            PlatformLayoutViewModel / WelcomeLayoutViewModel
+│   ├── AppViewModel.js     全局 data-* 事件委托
+│   └── shared/             共享交互（resourceActions 阅读器导航、createActions 提交动作）
+├── composables/            ViewModel · 共享能力（useModal / useToast / useApiList / useSearch / useDevice / useTheme）
+├── models/                 Model · 数据与规则（不知道谁在用它；不 import router / composables / .vue）
+│   ├── data/               受控词表、静态内容、表单 schema（dict/pages/content/details/createSchemas/adminNav/teacher）
+│   ├── services/           api.js（apiFetch/错误信封）、resourceCard（形状映射）、resourceActions、agentRuntime/agentContract
+│   └── stores/             全局状态仓库（auth / demo / admin / caseAuth / teacher）与事件总线（forumBus / feedbackBus / createBus）
+└── styles/                 样式（main / welcome / reading）
 ```
 
 ## 相对原 HTML 的改动

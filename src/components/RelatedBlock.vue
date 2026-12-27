@@ -1,17 +1,7 @@
 <script setup>
-import { computed } from 'vue'
-import { useRouter } from 'vue-router'
 import AppIcon from './AppIcon.vue'
-import { getRelatedByTitle } from '../composables/useRelated.js'
+import { useRelatedBlockViewModel } from '../viewmodels/components/RelatedBlockViewModel.js'
 
-/**
- * 相关内容推荐（设计书 §9.3）。
- *
- * 关联只提供导航，不改变被关联对象的可见性和使用许可 ——
- * 点击时仍按普通条目的权限规则处理。
- *
- * 关联结果由真实数据的标签交集与关键词重叠算出，不是静态列表。
- */
 const props = defineProps({
   /** 当前内容的标题，用它定位关联对象 */
   title: { type: String, required: true },
@@ -21,12 +11,7 @@ const props = defineProps({
   heading: { type: String, default: '相关内容' },
 })
 
-const router = useRouter()
-const related = computed(() => getRelatedByTitle(props.title, props.limit))
-
-function open(item) {
-  router.push({ name: item.route })
-}
+const { related, open } = useRelatedBlockViewModel(props)
 </script>
 
 <template>

@@ -4,7 +4,7 @@ import { reactive } from 'vue'
  * 反馈数据的刷新信号。
  *
  * 与 `stores/forumBus.js` 同构：提交入口在全局
- * （`stores/createActions.js`，由 `ModalHost` 统一处理表单），
+ * （`viewmodels/shared/createActions.js`，由 `ModalHost` 统一处理表单），
  * 列表在 `ProfileView.vue` 里 —— 两边互相拿不到引用，
  * 用一个版本号做信号，提交方 `bumpFeedbackData()`，页面 watch 后重新拉取。
  */

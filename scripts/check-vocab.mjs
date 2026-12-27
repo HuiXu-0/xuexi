@@ -1,5 +1,5 @@
 /**
- * 受控词表一致性检查：设计书 §2.5 ↔ 前端 src/data/dict.js。
+ * 受控词表一致性检查：设计书 §2.5 ↔ 前端 src/models/data/dict.js。
  *
  * 背景：设计书与前端各自维护状态/可见范围/证据类型等枚举，
  * 两边不一致会导致后端过滤条件与前端永远匹配不上
@@ -14,7 +14,7 @@ const root = path.resolve(process.cwd())
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8')
 
 const doc = read('校园学习资源共享平台_三大Agent可执行设计与领域本体_V1.0.md')
-const dict = read('src/data/dict.js')
+const dict = read('src/models/data/dict.js')
 
 let bad = 0
 
@@ -60,7 +60,7 @@ function check(title, docKeys, codeKeys) {
   if (codeOnly.length) console.log(`  ✗ 代码有、文档没有：${codeOnly.join(', ')}`)
 }
 
-console.log('=== 受控词表一致性检查（设计书 §2.5 ↔ src/data/dict.js）===')
+console.log('=== 受控词表一致性检查（设计书 §2.5 ↔ src/models/data/dict.js）===')
 
 /* content_status：设计书 §2.5 ↔ 前端 contentStates */
 check('内容状态 content_status', docVocab('内容状态 `content_status`'), codeVocab('contentStates'))
