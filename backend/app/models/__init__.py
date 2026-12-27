@@ -4,6 +4,7 @@
 否则模型不会注册到 metadata，建表会漏表。
 """
 
+from app.models.agreement import UserAgreement
 from app.models.account_ops import (
     PasswordResetRequest,
     TeacherConfirmation,
@@ -73,6 +74,7 @@ from app.models.users import (
 )
 
 __all__ = [
+    "UserAgreement",
     "ForumGroupMember",
     "ForumJoinRequest",
     "ResourceCaseAuthorization",

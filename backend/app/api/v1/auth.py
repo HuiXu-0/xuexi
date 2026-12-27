@@ -20,11 +20,13 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.api.deps import DbSession, RequiredUser
 from app.models.account_ops import PasswordResetRequest
+from app.models.agreement import UserAgreement
 from app.models.users import User, UserRole
 from app.services import registration_service as reg
 from app.services.audit_service import record_audit
@@ -67,6 +69,11 @@ class RegisterRequest(BaseModel):
     # 强度规则交给 registration_service（那里有可读理由）
     password: str = Field(min_length=1, max_length=128, description="密码")
     agreement: bool = Field(default=False, description="是否已阅读内容规则与隐私说明")
+    # 同意的协议版本（缺省按服务端当前版本记）。前端没传也能注册 ——
+    # 兼容旧客户端；传了但与当前版本不符 → 409（说明用户看到的是旧协议文本）。
+    agreement_version: str | None = Field(
+        default=None, max_length=32, description="同意的协议版本"
+    )
 
 
 class RegisterResponse(LoginResponse):
@@ -158,11 +165,19 @@ def register(payload: RegisterRequest, db: DbSession) -> RegisterResponse:
     if not payload.agreement:
         raise HTTPException(status_code=422, detail="请先确认已阅读内容规则与隐私说明。")
 
+    current_version = get_settings().agreement_version
+    if payload.agreement_version and payload.agreement_version != current_version:
+        raise HTTPException(
+            status_code=409,
+            detail=f"协议已更新（当前版本 {current_version}），请刷新页面重新阅读并同意。",
+        )
+
     user = reg.create_student_account(
         db,
         email=payload.email,
         display_name=payload.display_name,
         password=payload.password,
+        agreement_version=current_version,
     )
     result = _issue(db, user)
     return RegisterResponse(**result.model_dump())
@@ -301,3 +316,75 @@ def password_reset_confirm(
         result="密码已重置，旧登录凭证立即失效",
     )
     return {"message": "密码已重置，请用新密码登录。"}
+
+
+# ══════════════════════════════════════════════════════════════
+# 协议版本（R05）
+#
+# 注册只校验 agreement=True 不记版本 —— 协议改版后无法证明用户同意的是哪一版。
+# 现在：注册落 user_agreements(user_id, version, agreed_at)；
+# 已登录用户可用 POST /agreement 确认当前版本（改版后重新同意，幂等）。
+# ══════════════════════════════════════════════════════════════
+class AgreementAcceptRequest(BaseModel):
+    version: str | None = Field(
+        default=None, max_length=32, description="同意的协议版本（缺省为当前版本）"
+    )
+
+
+@router.get("/agreement")
+def current_agreement() -> dict[str, Any]:
+    """当前生效的协议版本（公开 —— 登录页/注册页可显示版本号）。"""
+    return {
+        "version": get_settings().agreement_version,
+        "title": "内容规则与隐私说明",
+    }
+
+
+@router.post("/agreement")
+def accept_agreement(
+    ctx: RequiredUser, db: DbSession, payload: AgreementAcceptRequest | None = None
+) -> dict[str, Any]:
+    """已登录用户确认当前协议版本。幂等：重复确认不会写第二条。"""
+    current = get_settings().agreement_version
+    if payload is not None and payload.version and payload.version != current:
+        raise HTTPException(
+            status_code=409,
+            detail=f"协议已更新（当前版本 {current}），请刷新页面重新阅读并同意。",
+        )
+
+    user_id = str(ctx.user_id)
+    existing = db.execute(
+        select(UserAgreement).where(
+            UserAgreement.user_id == user_id, UserAgreement.version == current
+        )
+    ).scalars().first()
+    if existing is not None:
+        return {
+            "version": current,
+            "agreed_at": existing.agreed_at.isoformat(),
+            "already": True,
+        }
+
+    row = UserAgreement(
+        id=f"ua_{uuid.uuid4().hex[:16]}",
+        user_id=user_id,
+        version=current,
+        agreed_at=datetime.now(),
+    )
+    db.add(row)
+    try:
+        db.commit()
+    except IntegrityError:
+        # 并发重复确认：唯一约束兜住，按已同意返回
+        db.rollback()
+        existing = db.execute(
+            select(UserAgreement).where(
+                UserAgreement.user_id == user_id, UserAgreement.version == current
+            )
+        ).scalars().first()
+        return {
+            "version": current,
+            "agreed_at": existing.agreed_at.isoformat() if existing else "",
+            "already": True,
+        }
+    return {"version": current, "agreed_at": row.agreed_at.isoformat(), "already": False}

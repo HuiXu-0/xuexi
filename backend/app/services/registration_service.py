@@ -33,6 +33,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import ConflictError, ValidationFailed
+from app.models.agreement import UserAgreement
 from app.models.users import Role, User, UserRole
 from app.services.auth_service import hash_password
 
@@ -122,10 +123,15 @@ def create_student_account(
     display_name: str,
     password: str,
     granted_by: str | None = None,
+    agreement_version: str | None = None,
 ) -> User:
     """注册一个学生账号。
 
     邮箱已存在 → 409（`ConflictError`）。
+
+    `agreement_version`：注册时同意的协议版本（来自配置 `AGREEMENT_VERSION`）。
+    传了就落一条 `user_agreements` 记录 —— 早前只校验 `agreement=True`，
+    **没记同意了哪一版**，协议改版后无法证明用户同意的是旧版还是新版。
     """
     email_value = validate_email(email)
     name_value = validate_display_name(display_name)
@@ -155,6 +161,17 @@ def create_student_account(
             granted_at=datetime.now(),
         )
     )
+
+    # 协议版本记录（R05）：与账号、角色同一事务，注册成功即有据可查
+    if agreement_version:
+        db.add(
+            UserAgreement(
+                id=f"ua_{uuid.uuid4().hex[:16]}",
+                user_id=user.id,
+                version=agreement_version,
+                agreed_at=datetime.now(),
+            )
+        )
 
     try:
         db.commit()

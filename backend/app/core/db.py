@@ -148,6 +148,16 @@ def ensure_columns(db: Session) -> list[str]:
         "PRIMARY KEY (user_id), "
         "CONSTRAINT fk_user_privacy_settings_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
         ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+        # 协议版本记录（R05）：注册时同意的协议版本，改版后保留历史
+        "CREATE TABLE IF NOT EXISTS user_agreements ("
+        "id VARCHAR(64) NOT NULL, "
+        "user_id VARCHAR(64) NOT NULL, "
+        "version VARCHAR(32) NOT NULL, "
+        "agreed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+        "PRIMARY KEY (id), "
+        "UNIQUE KEY uq_user_agreement_version (user_id, version), "
+        "CONSTRAINT fk_user_agreements_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
+        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
     ):
         db.execute(text(ddl))
 

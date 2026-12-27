@@ -228,3 +228,16 @@ $env:RUN_BROWSER = '1'
 - 配置在进程内缓存，变更名单后需重启全部工作进程并复测；已有令牌也会重新校验资格。紧急撤销时先停用账号，再移出名单。这里不提供自助邀请、找回密码或学校统一认证；首次开户及恢复流程由 M16 验收后才可交给真实用户。
 - 现有库升级前先备份并演练。`resource_case_authorizations.requested_by` 新增可空列；历史无发起人记录不分配给任何教师。对比 `forum_groups.member_count` 和成员表逐组核查；只有确证身份、确认未退组后才可人工修复，不能从姓名或历史批准推测现有成员。升级不得运行演示迁移脚本。回退时保留新列及审计记录，停止相关写入后核对版本。
 - 前端默认 `npm run build` 生成静态预览；未设置 `VITE_API_BASE` 时不显示账号密码表单、不请求访问者本机。试点构建设 `VITE_RELEASE_TARGET=pilot` 及独立的 HTTPS `VITE_API_BASE`（不含末尾 `/api`）。这只是构建校验，不证明域名、跨域、数据库或恢复能力已就绪。前端不能搭配 development 后端对外开放。
+
+### 6.1 M18/M20 运维脚本与配置（2026-12-27 补）
+
+- **环境变量**（见 `.env.example`）：`RATE_LIMIT_ENABLED` / `RATE_LIMIT_PER_MINUTE` /
+  `RATE_LIMIT_AUTH_PER_MINUTE`（限流）；`LOG_FORMAT=json` / `SLOW_REQUEST_MS`（日志）；
+  `AGREEMENT_VERSION`（注册协议版本）。
+- **上线前检查**：`python scripts/check_production_ready.py`（配置 + 演示账号 + 迁移状态，有阻塞项退出码 1）。
+- **数据库迁移**：`python scripts/migrate.py status | up | baseline`（`schema_migrations` 记录版本/校验和/耗时；新增表/列放 `backend/migrations/NNNN_*.sql`）。
+- **备份**：`python scripts/backup_db.py --out-dir <目录>`（mysqldump + gzip + 保留份数）。
+- **恢复**：`python scripts/restore_db.py <备份文件> [--target-db <库名>]` —— **默认恢复到新库**；目标库非空拒绝覆盖（`--force` 才会覆盖，生产回滚须负责人确认）。
+- **上线后冒烟**：`python scripts/smoke_api.py --base-url <服务地址> [--json]`（存活/就绪/协议版本/未登录 401/未知路由 404）。
+- **发布与回滚手册**：`docs/m20/release-runbook.md`；内测记录模板：`docs/m19/pilot-round-record-template.md`。
+- 说明：进程内限流只在**单实例**部署有效；多实例时需挪到共享存储或网关层。跨实例的计数问题不是配置能解决的。

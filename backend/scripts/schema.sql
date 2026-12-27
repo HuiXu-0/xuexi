@@ -918,3 +918,18 @@ CREATE TABLE IF NOT EXISTS user_privacy_settings (
   PRIMARY KEY (user_id),
   CONSTRAINT fk_user_privacy_settings_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ══════════════════════════════════════════════════════════════
+-- 用户协议版本记录（R05）
+-- 注册/重新确认时记录同意的协议版本（AGREEMENT_VERSION）。
+-- UNIQUE(user_id, version)：同一版本只记一次；改版后新增一行保留历史。
+-- ══════════════════════════════════════════════════════════════
+CREATE TABLE IF NOT EXISTS user_agreements (
+  id         VARCHAR(64) NOT NULL,
+  user_id    VARCHAR(64) NOT NULL,
+  version    VARCHAR(32) NOT NULL,
+  agreed_at  DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_user_agreement_version (user_id, version),
+  CONSTRAINT fk_user_agreements_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

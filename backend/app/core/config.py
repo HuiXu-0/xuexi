@@ -96,6 +96,11 @@ class Settings(BaseSettings):
     log_format: str = "text"  # text | json —— 生产用 json 便于日志采集
     slow_request_ms: int = 1000  # 超过这个耗时的请求打 WARNING
 
+    # ── 协议版本（R05）──
+    # 注册时同意「内容规则与隐私说明」的记录版本。修改协议文本时把这里改成新值：
+    # 老账号的同意记录保留旧版本，登录用户可重新确认（POST /api/auth/agreement）。
+    agreement_version: str = "v1"
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
