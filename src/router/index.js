@@ -1,7 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import PlatformLayout from '../layouts/PlatformLayout.vue'
 import WelcomeLayout from '../layouts/WelcomeLayout.vue'
-import { restoreAuth, canAccess, denyReason } from '../models/stores/auth.js'
+import { authStore, restoreAuth, canAccess, denyReason } from '../models/stores/auth.js'
 import { showToast } from '../composables/useToast.js'
 
 const routes = [
@@ -135,6 +135,12 @@ restoreAuth()
 router.beforeEach((to) => {
   /* 登录页与宣传页始终可访问 */
   if (to.name === 'login' || to.name === 'welcome') return true
+
+  /*
+   * 未登录访问平台页面 → 一律回到登录页。
+   * 平台数据属于已开通账号，不能让访客直接进入平台主界面。
+   */
+  if (!authStore.loggedIn) return { name: 'login' }
 
   if (!canAccess(to.name)) {
     showToast(denyReason(to.name))

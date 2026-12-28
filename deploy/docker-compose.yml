@@ -1,0 +1,101 @@
+# 校园学习平台 · 独立 Docker 部署栈
+#
+# 部署目录（服务器）：
+#   /home/huixu/campus-platform/
+#     docker-compose.yml  <- 本文件
+#     .env                <- 由 deploy/env.example 复制后填写，权限 600
+#     backend/            <- 仓库 backend/（含 Dockerfile 与 scripts/schema.sql）
+#     frontend/dist/      <- 本地 npm run build 产物（不在服务器构建！）
+#     frontend/nginx.conf <- deploy/nginx.conf
+#
+# 隔离原则：独立项目名、独立网络、独立数据卷、独立端口（仅 127.0.0.1:18080），
+# 不碰宿主机 nginx / 现有 zhixue 服务 / 8000 / 80。
+name: campus-platform
+
+services:
+  db:
+    image: mysql:8.4
+    container_name: campus-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-campus_platform}
+      MYSQL_USER: ${MYSQL_USER:-campus}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-time-zone=+08:00
+    volumes:
+      - campus_mysql_data:/var/lib/mysql
+      # 首次初始化数据卷时自动导入表结构（schema.sql 自带 CREATE DATABASE / USE）
+      - ./backend/scripts/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    networks:
+      - campus
+    mem_limit: 1g
+    cpus: 1.0
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: campus-backend
+    restart: unless-stopped
+    env_file:
+      - .env
+    depends_on:
+      db:
+        condition: service_healthy
+    expose:
+      - "8000"
+    networks:
+      - campus
+    mem_limit: 1g
+    cpus: 1.0
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  web:
+    image: nginx:alpine
+    container_name: campus-web
+    restart: unless-stopped
+    ports:
+      # 只绑定回环：由本机 cloudflared 转发；不占用宿主 80/443，也不暴露到局域网
+      - "127.0.0.1:18080:80"
+    volumes:
+      - ./frontend/dist:/usr/share/nginx/html:ro
+      - ./frontend/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - campus
+    mem_limit: 128m
+    cpus: 0.5
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  campus:
+    driver: bridge
+
+volumes:
+  campus_mysql_data:

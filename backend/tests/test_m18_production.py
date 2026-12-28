@@ -61,6 +61,26 @@ def test_auth_bucket_is_stricter_and_separate(client, monkeypatch):
     assert client.get("/api/health").status_code == 200
 
 
+def test_rate_limit_uses_x_real_ip_only_when_trust_proxy_enabled(client, monkeypatch):
+    """在可信反代后面按 X-Real-IP 分桶：一个人超限不影响另一个真实 IP。"""
+    monkeypatch.setattr(app_settings, "rate_limit_enabled", True)
+    monkeypatch.setattr(app_settings, "rate_limit_per_minute", 2)
+    monkeypatch.setattr(app_settings, "rate_limit_auth_per_minute", 100)
+    monkeypatch.setattr(app_settings, "trust_proxy_headers", True)
+
+    for _ in range(2):
+        assert client.get("/api/health", headers={"X-Real-IP": "203.0.113.10"}).status_code == 200
+    assert client.get("/api/health", headers={"X-Real-IP": "203.0.113.10"}).status_code == 429
+    assert client.get("/api/health", headers={"X-Real-IP": "203.0.113.11"}).status_code == 200
+
+    # 关闭信任开关时忽略该头，回到按 TCP 对端计数
+    limiter.reset()
+    monkeypatch.setattr(app_settings, "trust_proxy_headers", False)
+    for _ in range(2):
+        assert client.get("/api/health", headers={"X-Real-IP": "203.0.113.10"}).status_code == 200
+    assert client.get("/api/health", headers={"X-Real-IP": "203.0.113.11"}).status_code == 429
+
+
 def test_rate_limit_disabled_in_test_env(client):
     """测试环境默认关闭限流（conftest 设了 RATE_LIMIT_ENABLED=0），
     否则全量测试会被自己的限流拦住。"""
@@ -236,6 +256,47 @@ def test_production_check_passes_for_production_config():
     )
     errors = [f for f in check_settings(s) if f.level == "error"]
     assert errors == [], errors
+
+
+def test_seed_accounts_blocked_unless_allow_seed_accounts_enabled():
+    """非本地环境默认拒绝种子账号；只有显式开启预览开关才放行。"""
+    from app.core.config import Settings
+
+    strict = Settings(
+        app_env="production",
+        allow_seed_accounts=False,
+        campus_user_ids="u_student,u_teacher,u_admin,u_2025001",
+    )
+    assert strict.campus_access("u_student", "student@campus.test") is False
+    assert strict.campus_access("u_teacher", "teacher@campus.test") is False
+    assert strict.campus_access("u_2025001", "real@example.org") is True
+
+    preview = Settings(
+        app_env="production",
+        allow_seed_accounts=True,
+        campus_user_ids="",
+    )
+    assert preview.campus_access("u_student", "student@campus.test") is True
+    assert preview.campus_access("u_admin", "admin@campus.test") is True
+    assert preview.campus_access("u_other", "other@example.org") is False
+
+
+def test_production_check_warns_when_seed_accounts_allowed():
+    from app.core.config import Settings
+    from scripts.check_production_ready import check_settings
+
+    s = Settings(
+        app_env="production",
+        debug=False,
+        secret_key="k" * 48,
+        cors_origins="https://campus.example.edu",
+        campus_user_ids="u_2025001",
+        allow_seed_accounts=True,
+        rate_limit_enabled=True,
+        enable_private_network=False,
+    )
+    findings = check_settings(s)
+    assert any(f.code == "ALLOW_SEED_ACCOUNTS" and f.level == "warn" for f in findings)
 
 
 def test_production_check_flags_demo_accounts(db, seeded):

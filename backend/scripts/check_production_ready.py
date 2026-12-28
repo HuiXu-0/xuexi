@@ -94,6 +94,15 @@ def check_settings(settings) -> list[Finding]:
                 "CAMPUS_USER_IDS 为空：受控开通名单未配置，核验后的账号会进不来",
             )
         )
+    if getattr(settings, "allow_seed_accounts", False):
+        findings.append(
+            Finding(
+                "warn",
+                "ALLOW_SEED_ACCOUNTS",
+                "ALLOW_SEED_ACCOUNTS 开启：种子账号可在非本地环境登录；"
+                "仅限预览/演示部署，真实试点前必须关闭并配置受控名单",
+            )
+        )
     if not settings.rate_limit_enabled:
         findings.append(
             Finding("error", "RATE_LIMIT_ENABLED", "限流被关闭；生产必须开启")

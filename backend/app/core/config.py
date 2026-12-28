@@ -31,6 +31,10 @@ class Settings(BaseSettings):
     app_env: str = "development"
     # 仅配置线下核验后已开通的内部 ID；不能用用户自行填写的邮箱充当身份凭证。
     campus_user_ids: str = ""
+    # 仅用于预览/演示部署：非本地环境显式开启后，允许种子账号（u_student / u_teacher /
+    # u_admin 与 @campus.test 邮箱）登录。默认关闭；真实试点前必须关闭并配置
+    # CAMPUS_USER_IDS，否则等于跳过了校园身份核验。
+    allow_seed_accounts: bool = False
 
     @property
     def local_mode(self) -> bool:
@@ -39,7 +43,11 @@ class Settings(BaseSettings):
     def campus_access(self, user_id: str, email: str | None) -> bool:
         if self.local_mode:
             return True
-        if user_id in {"u_student", "u_teacher", "u_admin"} or (email or "").lower().endswith("@campus.test"):
+        seed_id = user_id in {"u_student", "u_teacher", "u_admin"}
+        seed_email = (email or "").lower().endswith("@campus.test")
+        if self.allow_seed_accounts and (seed_id or seed_email):
+            return True
+        if seed_id or seed_email:
             return False
         return user_id in {value.strip() for value in self.campus_user_ids.split(",") if value.strip()}
 
@@ -91,6 +99,10 @@ class Settings(BaseSettings):
     rate_limit_enabled: bool = True
     rate_limit_per_minute: int = 300  # 普通 /api/* 接口：每 IP 每分钟
     rate_limit_auth_per_minute: int = 30  # 登录 / 注册 / 找回密码：每 IP 每分钟
+    # 后端只在内网容器网络、由可信反向代理（nginx）转发时开启：
+    # 限流按 X-Real-IP 识别真实客户端，而不是把所有人算成代理容器的那一个 IP。
+    # 后端直接暴露公网时不要开 —— 那样客户端可以伪造 X-Real-IP 绕过限流。
+    trust_proxy_headers: bool = False
 
     # ── 可观测（M18 生产保障）──
     log_format: str = "text"  # text | json —— 生产用 json 便于日志采集

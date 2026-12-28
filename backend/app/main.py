@@ -98,9 +98,15 @@ _AUTH_RATE_PREFIXES = (
 def _client_ip(request: Request) -> str:
     """限流用的客户端标识。
 
-    直连部署时取 TCP 对端地址（不可伪造）。只有放在可信反向代理后面时
-    才应改为读 X-Forwarded-For —— 否则任何人都能伪造头绕过限流。
+    直连部署时取 TCP 对端地址（不可伪造）。放在可信反向代理后面时由
+    部署环境显式开启 TRUST_PROXY_HEADERS，改读代理写入的 X-Real-IP ——
+    否则所有人都算成代理容器的那一个 IP，额度会被全站共用。
+    ⚠️ 后端直接暴露公网时必须保持关闭，否则 X-Real-IP 可被伪造绕过限流。
     """
+    if settings.trust_proxy_headers:
+        real_ip = (request.headers.get("x-real-ip") or "").strip()
+        if real_ip:
+            return real_ip
     return request.client.host if request.client else "unknown"
 
 
