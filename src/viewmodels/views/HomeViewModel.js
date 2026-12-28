@@ -8,6 +8,7 @@
 import { ref, computed, onMounted, onBeforeUnmount } from "vue"
 import { useRouter, useRoute } from "vue-router"
 import { discoverFilters, heroSuggestions } from '../../models/data/content.js'
+import { coverForResource } from '../../models/data/covers.js'
 import { useApiList } from '../../composables/useApiList.js'
 import { useSearch, runSearch, clearSearch } from '../../composables/useSearch.js'
 import { showToast } from '../../composables/useToast.js'
@@ -42,13 +43,26 @@ export function useHomeViewModel() {
     .slice(0, 6).map(item => {
       const kind = types[item.resource_type]
       const author = item.source_note || item.author_id || '来源待补充'
+      const cover = coverForResource(item, kind)
       return {
         id: item.resource_id, title: item.title, desc: item.summary,
-        tags: item.tags || [], coverClass: `cover-${kind}`, coverIcon: icons[kind],
+        tags: item.tags || [], coverClass: `${cover.templateClass}${cover.uploaded ? ' cover-uploaded' : ''}`,
+        coverIcon: icons[kind],
         coverLabel: discoverFilters.find(f => f.value === kind)?.label,
+        coverImage: cover.image,
+        coverFallback: cover.fallbackImage,
+        coverTitle: cover.title,
         authorName: author, authorAvatar: author.slice(0, 1),
       }
     }))
+
+  /** 上传封面加载失败（或内置图失效）时回退到内置模板图，避免空白 */
+  function onCoverError(event, item) {
+    const img = event?.target
+    if (!img || img.dataset.fallback === '1') return
+    img.dataset.fallback = '1'
+    img.src = item.coverFallback
+  }
 
   async function submitSearch(options = {}) {
     const q = query.value.trim()
@@ -119,6 +133,7 @@ export function useHomeViewModel() {
     discoverFilters,
     heroSuggestions,
     readResource,
+    onCoverError,
     authStore,
   }
 }

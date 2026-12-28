@@ -108,6 +108,10 @@ class Settings(BaseSettings):
     log_format: str = "text"  # text | json —— 生产用 json 便于日志采集
     slow_request_ms: int = 1000  # 超过这个耗时的请求打 WARNING
 
+    # ── 上传（封面图）──
+    # 本地默认 backend/uploads；容器部署用 UPLOAD_DIR=/app/uploads 并挂数据卷。
+    upload_dir: str = str(BACKEND_ROOT / "uploads")
+
     # ── 协议版本（R05）──
     # 注册时同意「内容规则与隐私说明」的记录版本。修改协议文本时把这里改成新值：
     # 老账号的同意记录保留旧版本，登录用户可重新确认（POST /api/auth/agreement）。

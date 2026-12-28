@@ -84,6 +84,10 @@ export function useNotesViewModel() {
       visibility: note.visibility || 'campus',
       license_code: note.license_code || 'all_rights_reserved',
       source_note: note.source_note || '',
+      category: note.category || '',
+      cover_title: note.cover_title || '',
+      cover_template: note.cover_template || '',
+      cover_url: note.cover_url || '',
       version: note.version,
     }
   }
@@ -107,6 +111,9 @@ export function useNotesViewModel() {
           visibility: note.visibility,
           license_code: note.license_code,
           source_note: note.source_note.trim() || null,
+          cover_title: (note.cover_title || '').trim() || '',
+          cover_template: note.cover_template || '',
+          cover_url: note.cover_url || '',
           base_version: note.version,
         },
       })

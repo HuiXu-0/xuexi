@@ -1,9 +1,10 @@
 <script setup>
 import ResourceReader from './ResourceReader.vue'
+import CoverPicker from './CoverPicker.vue'
 import AppIcon from './AppIcon.vue'
 import { useModalHostViewModel } from '../viewmodels/components/ModalHostViewModel.js'
 
-const { modal, modalEl, backdropEl, closeBtnEl, formFields, feedbackConfig, createKind, submitting, submitError, inputValues, fieldId, onFormSubmit, closeModal, onBackdropClick } = useModalHostViewModel()
+const { modal, modalEl, backdropEl, closeBtnEl, formFields, feedbackConfig, createKind, submitting, submitError, inputValues, fieldId, onFormSubmit, closeModal, onBackdropClick, hasCoverFields, coverResourceType } = useModalHostViewModel()
 </script>
 
 <template>
@@ -106,6 +107,16 @@ const { modal, modalEl, backdropEl, closeBtnEl, formFields, feedbackConfig, crea
                 :required="field.required"
               />
             </div>
+
+            <CoverPicker
+              v-if="hasCoverFields"
+              v-model:coverTitle="inputValues.coverTitle"
+              v-model:coverTemplate="inputValues.coverTemplate"
+              v-model:coverUrl="inputValues.coverUrl"
+              :resource-type="coverResourceType"
+              :category="inputValues.category"
+              :fallback-title="inputValues.title"
+            />
 
             <div class="form-help">
               {{

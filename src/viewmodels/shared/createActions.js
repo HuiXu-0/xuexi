@@ -11,6 +11,16 @@ function normalizeVisibility(raw) {
   return 'campus'
 }
 
+/** 创建表单里的封面设置 → 后端字段（未填 / 未选时传 null，走默认封面） */
+function coverPayload(values) {
+  const title = (values.coverTitle || '').trim()
+  return {
+    cover_title: title || null,
+    cover_template: values.coverTemplate || null,
+    cover_url: values.coverUrl || null,
+  }
+}
+
 const CATEGORY_LABELS = {
   programming: '编程基础',
   hardware: '硬件与嵌入式',
@@ -72,6 +82,7 @@ export function addDemoNote(values) {
       license_code: values.license || 'all_rights_reserved',
       tags: tag ? [tag] : [],
       source_note: values.source || null,
+      ...coverPayload(values),
     },
   })
 }
@@ -90,6 +101,7 @@ export function addDemoResource(values) {
       source_note: values.source || values.url || null,
       visibility: 'campus',
       tags: tag ? [tag] : [],
+      ...coverPayload(values),
     },
   })
 }
@@ -121,6 +133,7 @@ export function addDemoCase(values) {
       visibility: normalizeVisibility(values.visibility),
       tags: tag ? [tag] : [],
       source_note: values.contributors === 'confirmed' ? '已确认贡献者授权' : '共同作者待确认',
+      ...coverPayload(values),
     },
   })
 }

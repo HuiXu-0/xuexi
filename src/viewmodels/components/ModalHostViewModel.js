@@ -44,15 +44,25 @@ export function useModalHostViewModel() {
   const formFields = computed(() => modal.schema?.fields || [])
   const feedbackConfig = computed(() => feedbackSchemas[modal.createKind] || null)
   const createKind = computed(() => modal.createKind)
+  /** 带封面设置表单的创建类型（笔记 / 资源 / 案例） */
+  const COVER_KINDS = { note: 'platform_note', resource: 'external_resource', case: 'project_case' }
+  const hasCoverFields = computed(() => !!COVER_KINDS[createKind.value])
+  const coverResourceType = computed(() => COVER_KINDS[createKind.value] || '')
   const submitting = ref(false)
   const submitError = ref('')
   // 提交状态变化会触发重新渲染；不能把输入框重置回 schema 的初始值。
   const inputValues = ref({})
   watch(() => modal.schema, schema => {
     submitError.value = ''
-    inputValues.value = Object.fromEntries((schema?.fields || []).map(field => [
+    const initial = Object.fromEntries((schema?.fields || []).map(field => [
       field.name, field.value ?? field.default ?? field.options?.[0]?.[0] ?? '',
     ]))
+    if (COVER_KINDS[modal.createKind]) {
+      initial.coverTitle = ''
+      initial.coverTemplate = ''
+      initial.coverUrl = ''
+    }
+    inputValues.value = initial
   }, { immediate: true })
 
   function fieldId(index) {
@@ -102,7 +112,7 @@ export function useModalHostViewModel() {
       showToast('演示表单已验证；当前预览不会实际发送数据。')
       return
     }
-    const values = Object.fromEntries(new FormData(form).entries())
+    const values = { ...inputValues.value, ...Object.fromEntries(new FormData(form).entries()) }
     if (createKind.value === 'note') values.draftOnly = event.submitter?.value === 'draft'
     values.title = (values.title || '').trim()
     submitError.value = ''
@@ -139,6 +149,8 @@ export function useModalHostViewModel() {
     formFields,
     feedbackConfig,
     createKind,
+    hasCoverFields,
+    coverResourceType,
     submitting,
     submitError,
     inputValues,

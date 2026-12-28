@@ -51,6 +51,40 @@ DATE_CERTAINTIES = (
 # 案例授权状态
 AUTHORIZATION_STATES = ("pending", "confirmed", "partial", "rejected")
 
+# 内置封面模板（与前端 assets/cover-*.webp 对应）
+COVER_TEMPLATES = ("notes", "eda", "hardware", "python")
+COVER_URL_PREFIX = "/api/uploads/covers/"
+
+
+def _clean_cover_title(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    return cleaned or None
+
+
+def _check_cover_template(value: str | None) -> str | None:
+    if value in (None, ""):
+        return None
+    if value not in COVER_TEMPLATES:
+        raise PydanticCustomError(
+            "invalid_cover_template",
+            "封面模板必须是：" + "、".join(COVER_TEMPLATES),
+        )
+    return value
+
+
+def _check_cover_url(value: str | None) -> str | None:
+    if value in (None, ""):
+        return None
+    cleaned = value.strip()
+    if not cleaned.startswith(COVER_URL_PREFIX):
+        raise PydanticCustomError(
+            "invalid_cover_url",
+            "封面图地址不合法，请使用平台上传的封面图片。",
+        )
+    return cleaned
+
 
 class ResourceCreate(BaseModel):
     """创建资源。
@@ -64,6 +98,10 @@ class ResourceCreate(BaseModel):
     title: str = Field(min_length=1, max_length=255)
     summary: str = ""
     body: str = ""
+    # 封面：封面短标题（创作者自己填）/ 内置模板 / 上传图地址
+    cover_title: str | None = Field(default=None, max_length=80)
+    cover_template: str | None = Field(default=None, max_length=32)
+    cover_url: str | None = Field(default=None, max_length=500)
     visibility: str = "campus"
     license_code: str = "all_rights_reserved"
     difficulty: str | None = None
@@ -121,6 +159,21 @@ class ResourceCreate(BaseModel):
             )
         return v
 
+    @field_validator("cover_title")
+    @classmethod
+    def _clean_create_cover_title(cls, v: str | None) -> str | None:
+        return _clean_cover_title(v)
+
+    @field_validator("cover_template")
+    @classmethod
+    def _check_create_cover_template(cls, v: str | None) -> str | None:
+        return _check_cover_template(v)
+
+    @field_validator("cover_url")
+    @classmethod
+    def _check_create_cover_url(cls, v: str | None) -> str | None:
+        return _check_cover_url(v)
+
     @field_validator("date_certainty")
     @classmethod
     def _check_date_certainty(cls, v: str) -> str:
@@ -152,6 +205,24 @@ class NoteUpdate(BaseModel):
     license_code: str = "all_rights_reserved"
     source_note: str | None = Field(default=None, max_length=255)
     tags: list[str] | None = None
+    cover_title: str | None = Field(default=None, max_length=80)
+    cover_template: str | None = Field(default=None, max_length=32)
+    cover_url: str | None = Field(default=None, max_length=500)
+
+    @field_validator("cover_title")
+    @classmethod
+    def _clean_update_cover_title(cls, v: str | None) -> str | None:
+        return _clean_cover_title(v)
+
+    @field_validator("cover_template")
+    @classmethod
+    def _check_update_cover_template(cls, v: str | None) -> str | None:
+        return _check_cover_template(v)
+
+    @field_validator("cover_url")
+    @classmethod
+    def _check_update_cover_url(cls, v: str | None) -> str | None:
+        return _check_cover_url(v)
 
     @field_validator("license_code")
     @classmethod
@@ -288,6 +359,13 @@ def update_note(
     resource.visibility = payload.visibility
     resource.license_code = payload.license_code
     resource.source_note = payload.source_note
+    # 封面字段按「是否显式提交」更新：不提交保持原值，提交空串表示恢复默认封面
+    if "cover_title" in payload.model_fields_set:
+        resource.cover_title = payload.cover_title
+    if "cover_template" in payload.model_fields_set:
+        resource.cover_template = payload.cover_template
+    if "cover_url" in payload.model_fields_set:
+        resource.cover_url = payload.cover_url
     resource.version += 1
     resource.status = "draft"
     resource.content_hash = None
@@ -388,6 +466,9 @@ def create_resource(
         resource_type=payload.resource_type,
         title=payload.title,
         summary=payload.summary,
+        cover_title=payload.cover_title,
+        cover_template=payload.cover_template,
+        cover_url=payload.cover_url,
         author_id=ctx.user_id,
         created_by=ctx.user_id,
         status="draft",

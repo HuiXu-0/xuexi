@@ -33,6 +33,7 @@ from app.api.v1 import (
     reports,
     teacher_views,
     search,
+    uploads,
 )
 from app.core.config import get_settings
 from app.core.errors import AppError
@@ -220,6 +221,7 @@ app.include_router(learning.agent_router)
 app.include_router(admin.router)
 app.include_router(admin_views.router)
 app.include_router(llm_providers.router)
+app.include_router(uploads.router)
 
 
 # ── 统一错误处理（设计书 §3.4）──

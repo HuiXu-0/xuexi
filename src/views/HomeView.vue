@@ -3,7 +3,7 @@ import AppIcon from '../components/AppIcon.vue'
 import HeroCanvas from '../components/HeroCanvas.vue'
 import { useHomeViewModel } from '../viewmodels/views/HomeViewModel.js'
 
-const { search, query, discoverFilter, saved, busy, savedError, refresh, emptySuggestions, loading, error, load, types, icons, filteredDiscover, submitSearch, deepSearch, applySuggestion, collapseSearch, openResult, discoverAll, discoverFilters, heroSuggestions, readResource, authStore } = useHomeViewModel()
+const { search, query, discoverFilter, saved, busy, savedError, refresh, emptySuggestions, loading, error, load, types, icons, filteredDiscover, submitSearch, deepSearch, applySuggestion, collapseSearch, openResult, discoverAll, discoverFilters, heroSuggestions, readResource, onCoverError, authStore } = useHomeViewModel()
 </script>
 
 <template>
@@ -174,9 +174,21 @@ const { search, query, discoverFilter, saved, busy, savedError, refresh, emptySu
       <div class="discover-grid">
         <article v-for="d in filteredDiscover" :key="d.id" class="discover-card">
           <div class="cover" :class="d.coverClass">
-            <AppIcon :name="d.coverIcon" />
-            <span class="cover-label">{{ d.coverLabel }}</span>
-            <div class="cover-illustration"></div>
+            <img
+              class="cover-photo"
+              :src="d.coverImage"
+              alt=""
+              loading="lazy"
+              @error="onCoverError($event, d)"
+            />
+            <div class="cover-veil" aria-hidden="true"></div>
+            <div class="cover-top">
+              <span class="cover-label"><AppIcon :name="d.coverIcon" />{{ d.coverLabel }}</span>
+            </div>
+            <div class="cover-title-wrap">
+              <span class="cover-bar" aria-hidden="true"></span>
+              <div class="cover-title">{{ d.coverTitle }}</div>
+            </div>
           </div>
           <div class="discover-body">
             <h3>{{ d.title }}</h3>

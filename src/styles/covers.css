@@ -1,0 +1,44 @@
+/* 封面设置组件（CoverPicker）：创建 / 编辑表单里的封面标题、模板选择与上传 */
+.cover-picker { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.cover-picker-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 11px; }
+.cover-picker-head strong { font-size: 13px; color: var(--text); }
+.cover-picker-head p { margin: 4px 0 0; font-size: 11px; line-height: 1.65; color: var(--text-faint); }
+.cover-picker-hint { flex: 0 0 auto; font-size: 10px; color: var(--text-faint); white-space: nowrap; padding-top: 2px; }
+.cover-picker-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 14px; align-items: start; }
+.cover-picker-preview { height: 162px; border-radius: 14px; border: 1px solid var(--line); padding: 12px 14px; }
+.cover-picker-preview .cover-title { font-size: 20px; }
+.cover-picker-controls { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
+.cover-picker-label { font-size: 11px; font-weight: 700; color: var(--text-soft); }
+.cover-title-input {
+  width: 100%; min-height: 40px; padding: 0 11px; border: 1px solid var(--line);
+  border-radius: 10px; background: var(--surface); color: var(--text); font-size: 12px;
+}
+.cover-title-input:focus { outline: none; border-color: var(--green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 14%, transparent); }
+.cover-template-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
+.cover-template-option {
+  border: 1px solid var(--line); border-radius: 9px; background: var(--surface);
+  padding: 4px; cursor: pointer; display: flex; flex-direction: column; gap: 4px;
+  align-items: center; color: var(--text-soft); font-size: 10px;
+  transition: border-color .2s, box-shadow .2s, color .2s;
+}
+.cover-template-option img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; display: block; }
+.cover-template-option span { font-weight: 700; white-space: nowrap; }
+.cover-template-option:hover { border-color: color-mix(in srgb, var(--green) 45%, var(--line)); color: var(--text); }
+.cover-template-option.active {
+  border-color: var(--green); color: var(--text);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--green) 18%, transparent);
+}
+.cover-upload-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.cover-upload-btn { position: relative; overflow: hidden; cursor: pointer; margin: 0; }
+.cover-upload-btn.busy { opacity: .65; pointer-events: none; }
+.cover-file-input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.cover-upload-ok { font-size: 10px; font-weight: 700; color: var(--green); }
+
+@media (max-width: 780px) {
+  .cover-picker-layout { grid-template-columns: 1fr; }
+  .cover-picker-head { flex-direction: column; gap: 4px; }
+  .cover-picker-hint { padding-top: 0; }
+}
+@media (max-width: 390px) {
+  .cover-template-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

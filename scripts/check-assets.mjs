@@ -57,10 +57,11 @@ for (const file of scanTargets) {
   const patterns = [
     /["'(](\/assets\/[A-Za-z0-9._-]+)["')]/g, // src="..." / '...' / (...)
     /url\(\s*['"]?(\/assets\/[A-Za-z0-9._-]+)['"]?\s*\)/g, // CSS url()
+    /["'](?:\.\.\/)*assets\/([A-Za-z0-9._-]+)["']/g, // JS 里 new URL('.../assets/x.webp', import.meta.url)
   ]
   for (const re of patterns) {
     for (const m of text.matchAll(re)) {
-      const asset = m[1]
+      const asset = m[1].startsWith('/') ? m[1] : `/assets/${m[1]}`
       if (!referenced.has(asset)) referenced.set(asset, [])
       const rel = path.relative(root, file)
       if (!referenced.get(asset).includes(rel)) referenced.get(asset).push(rel)

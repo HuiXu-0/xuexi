@@ -85,6 +85,9 @@ export function mapResourceCard(card, kind = 'resource') {
     tags,
     keywords: `${title} ${desc} ${tags.join(' ')} ${source}`.trim(),
     detailItem: card?.access_url ? { label: '查看详情', to: card.access_url } : null,
+    cover_title: card?.cover_title || '',
+    cover_template: card?.cover_template || '',
+    cover_url: card?.cover_url || '',
   }
 
   if (kind === 'note') {

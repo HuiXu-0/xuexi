@@ -24,6 +24,7 @@ Internet
 docker-compose.yml      # 本仓库 deploy/docker-compose.yml
 .env                    # 由 deploy/env.example 复制后填写，chmod 600，不入 Git
 backend/                # 本仓库 backend/（app、scripts、migrations、Dockerfile）
+uploads/                # 上传的封面图（挂到容器 /app/uploads，需 mkdir -p 创建，不入 Git）
 frontend/dist/          # 本地构建产物（dist 的 404.html / index.html / static/）
 frontend/nginx.conf     # 本仓库 deploy/nginx.conf
 ```

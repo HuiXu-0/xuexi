@@ -58,6 +58,9 @@ COLUMN_ADDITIONS: list[tuple[str, str, str]] = [
     ("resource_case_authorizations", "requested_by", "VARCHAR(64) NULL"),
     ("teacher_notices", "group_id", "VARCHAR(64) NULL"),
     ("users", "password_changed_at", "DATETIME NULL"),
+    ("resources", "cover_title", "VARCHAR(80) NULL"),
+    ("resources", "cover_template", "VARCHAR(32) NULL"),
+    ("resources", "cover_url", "VARCHAR(500) NULL"),
 ]
 
 

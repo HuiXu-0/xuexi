@@ -55,6 +55,11 @@ services:
     restart: unless-stopped
     env_file:
       - .env
+    environment:
+      # 封面图上传目录（挂到宿主机 ./uploads，容器重建不丢图）
+      UPLOAD_DIR: /app/uploads
+    volumes:
+      - ./uploads:/app/uploads
     depends_on:
       db:
         condition: service_healthy

@@ -47,6 +47,10 @@ class Resource(Base):
     resource_type: Mapped[str] = mapped_column(String(32), nullable=False)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # 封面：创作者自定义短标题 / 内置封面模板 / 上传封面地址（三者都可为空）
+    cover_title: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    cover_template: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    cover_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
     author_id: Mapped[str | None] = mapped_column(
         String(64), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True

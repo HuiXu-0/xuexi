@@ -162,7 +162,9 @@ export async function apiFetch(path, options = {}) {
   const { method = 'GET', body = null, auth = true, timeout = 30000 } = options
 
   const headers = { Accept: 'application/json' }
-  if (body !== null) headers['Content-Type'] = 'application/json'
+  // FormData（如封面图上传）由浏览器自己带 multipart boundary，不能手动设 Content-Type
+  const isFormData = typeof FormData !== 'undefined' && body instanceof FormData
+  if (body !== null && !isFormData) headers['Content-Type'] = 'application/json'
   if (auth) {
     const token = await ensureToken()
     headers.Authorization = `Bearer ${token}`
@@ -176,7 +178,7 @@ export async function apiFetch(path, options = {}) {
     res = await fetch(`${API_BASE}${path}`, {
       method,
       headers,
-      body: body === null ? undefined : JSON.stringify(body),
+      body: body === null ? undefined : isFormData ? body : JSON.stringify(body),
       signal: controller.signal,
     })
   } catch (err) {

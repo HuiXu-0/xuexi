@@ -1,6 +1,7 @@
 <script setup>
 import AppIcon from '../components/AppIcon.vue'
 import EmptyState from '../components/EmptyState.vue'
+import CoverPicker from '../components/CoverPicker.vue'
 import { useNotesViewModel } from '../viewmodels/views/NotesViewModel.js'
 
 const { category, query, savedNotes, savedResourceIds, savedBusy, savedReady, savedError, loadSaved, toggle, myNotes, myNotesError, mineLoading, mineTotal, loadMine, moreMine, hasMoreMine, editError, editingNote, savingNote, noteStatuses, listError, listLoading, loadList, hasMore, loadMore, visible, editNote, cancelEdit, saveNote, retrySubmit, withdrawNote, resetFilter, openCreateNote, noteFilters, authStore, readResource } = useNotesViewModel()
@@ -124,6 +125,14 @@ const { category, query, savedNotes, savedResourceIds, savedBusy, savedReady, sa
         <label for="editNoteSource">引用来源</label>
         <input id="editNoteSource" v-model="editingNote.source_note" maxlength="255" />
       </div>
+      <CoverPicker
+        v-model:coverTitle="editingNote.cover_title"
+        v-model:coverTemplate="editingNote.cover_template"
+        v-model:coverUrl="editingNote.cover_url"
+        resource-type="platform_note"
+        :category="editingNote.category"
+        :fallback-title="editingNote.title"
+      />
       <p v-if="editError" role="alert">{{ editError }}</p>
       <button class="outline-btn" :disabled="savingNote" @click="saveNote(true)">仅保存草稿</button>
       <button class="solid-btn" :disabled="savingNote" @click="saveNote(false)">
