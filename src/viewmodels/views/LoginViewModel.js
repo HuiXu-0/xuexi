@@ -15,7 +15,12 @@ import { showToast } from '../../composables/useToast.js'
 export function useLoginViewModel() {
   const router = useRouter()
 
-  const localMode = import.meta.env.DEV
+  /*
+   * 本地开发默认显示演示账号与「登录/注册」切换；
+   * 预览/演示部署可用 VITE_SHOW_DEMO_ACCOUNTS=true 显式打开同一套界面
+   * （与后端 ALLOW_SEED_ACCOUNTS=true 配套）。正式环境不要开启。
+   */
+  const localMode = import.meta.env.DEV || import.meta.env.VITE_SHOW_DEMO_ACCOUNTS === 'true'
   const mode = ref('login')
   const isRegister = computed(() => mode.value === 'register')
 
@@ -33,13 +38,13 @@ export function useLoginViewModel() {
   const selectedRole = ref('student')
   const roleOptions = userRoles
 
-  /** 本地体验用的演示账号（种子数据创建，密码统一） */
-  const DEMO_ACCOUNTS = import.meta.env.DEV ? {
+  /** 演示账号（种子数据创建，密码统一；预览构建显式开启后同样可用） */
+  const DEMO_ACCOUNTS = localMode ? {
     student: 'student@campus.test',
     teacher: 'teacher@campus.test',
     admin: 'admin@campus.test',
   } : {}
-  const DEMO_PASSWORD = import.meta.env.DEV ? 'campus2026' : ''
+  const DEMO_PASSWORD = localMode ? 'campus2026' : ''
 
   /** 点演示账号卡片：把账号与密码填进表单 */
   function pickDemoAccount(r) {

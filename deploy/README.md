@@ -33,8 +33,10 @@ frontend/nginx.conf     # 本仓库 deploy/nginx.conf
 1. **本地构建前端**（试点配置；`VITE_API_BASE` 填子域名，构建时校验必须为 https 且非本机）：
 
    ```bash
-   BASE_PATH=/ VITE_API_BASE=https://campus.intellilearnhub.com VITE_RELEASE_TARGET=pilot npm run build
+   BASE_PATH=/ VITE_API_BASE=https://campus.intellilearnhub.com VITE_RELEASE_TARGET=pilot VITE_SHOW_DEMO_ACCOUNTS=true npm run build
    ```
+
+   预览构建加 `VITE_SHOW_DEMO_ACCOUNTS=true`，登录页与本地开发一致（演示账号快捷填充 + 登录/注册切换），与后端 `ALLOW_SEED_ACCOUNTS=true` 配套；**正式试点前两者都要关闭/移除**。
 
 2. **上传**：把 `backend/`（排除 `.venv`、`__pycache__`、`tests`、`eval`、`.env`）、`dist/`、`deploy/docker-compose.yml`、`deploy/nginx.conf` 放到上面的目录结构；按 `deploy/env.example` 生成 `.env`（随机密码/密钥、`chmod 600`；注意去掉 Windows CRLF）。
 
