@@ -114,6 +114,7 @@
     transform: translateY(-1px);
     padding-inline: .06em;
   }
+  .brand-wordmark { font-size: 30px; letter-spacing: .16em; }
   .brand-mark { width: 39px; height: 39px; position: relative; border-radius: 13px; display: grid; place-items: center; background: var(--green); color: var(--green-ink); }
   .brand-mark svg { width: 23px; height: 23px; }
   .brand-name { font-size: 16px; font-weight: 800; letter-spacing: -.02em; line-height: 1.15; }

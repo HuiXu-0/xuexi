@@ -18,9 +18,6 @@
   .welcome-orb.two { width: 440px; height: 440px; bottom: -235px; left: -150px; background: radial-gradient(circle, color-mix(in srgb, var(--blue) 12%, transparent), transparent 70%); }
   .welcome-header { width: min(var(--max), calc(100% - 48px)); min-height: 82px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 20px; border-bottom: 1px solid color-mix(in srgb, var(--line) 75%, transparent); }
   .welcome-header .brand { gap: 12px; }
-  /* 介绍/登录页与登录后的平台页共用同一套校徽 + 科大讯飞品牌标识，尺寸沿用 main.css 的 .brand-logo / .brand-logo-sub / .brand-title */
-  .welcome-header .brand-stack { align-items: flex-start; }
-  .welcome-header .brand-row { gap: 8px; }
   .welcome-header-actions { display: flex; align-items: center; gap: 11px; }
   .welcome-link { padding: 10px 12px; border: 0; background: transparent; color: var(--text-soft); font-size: 12px; font-weight: 700; }
   .welcome-link:hover { color: var(--green); }
@@ -110,8 +107,6 @@
   .welcome-steps-cta .solid-btn { min-height: 42px; padding: 0 18px; }
   /* 页脚重构 */
   .welcome-footer-brand { display: flex; align-items: center; gap: 12px; }
-  .welcome-footer-brand .brand-stack { align-items: flex-start; }
-  .welcome-footer-brand .brand-row { gap: 8px; }
   .welcome-footer-links { display: flex; align-items: center; gap: 16px; }
   .welcome-footer-links .text-link { font-size: 11px; }
   .welcome-footer-note { color: var(--text-faint); font-size: 10px; }
@@ -323,10 +318,6 @@
   }
   @media (max-width: 780px) {
     .welcome-header { width: calc(100% - 30px); min-height: 68px; gap: 10px; }
-    .welcome-header .brand-logo { height: 30px; max-width: min(178px, 46vw); }
-    .welcome-header .brand-logo-sub { height: 22px; max-width: min(80px, 20vw); }
-    .welcome-header .brand-title { font-size: 17px; letter-spacing: .04em; }
-    .welcome-header .brand-row { gap: 5px; }
     .welcome-header-actions { gap: 3px; }
     .welcome-header-actions [data-welcome-scroll] { display: none; }
     .welcome-header-actions .welcome-link { padding: 8px 6px; font-size: 11px; }

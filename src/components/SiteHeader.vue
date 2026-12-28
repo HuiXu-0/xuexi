@@ -27,14 +27,8 @@ const { route, router, theme, navOpen, navButton, navPanel, toggleNav, notifOpen
 
   <header class="header">
     <div class="container header-inner">
-      <a class="brand" href="/" aria-label="陕西科技大学镐京学院学习平台首页" @click.prevent="goHome">
-        <div class="brand-stack">
-          <img class="brand-logo" src="/assets/haojing-logo.png" alt="陕西科技大学镐京学院" width="300" height="42" />
-          <div class="brand-row">
-            <img class="brand-logo-sub" src="/assets/iflytek-logo.png" alt="科大讯飞 iFLYTEK" width="90" height="30" />
-            <span class="brand-title">校园学习平台</span>
-          </div>
-        </div>
+      <a class="brand" href="/" aria-label="校园学习平台首页" @click.prevent="goHome">
+        <span class="brand-title brand-wordmark">校园学习平台</span>
       </a>
 
       <nav ref="navPanel" id="mainNav" class="nav" :class="{ open: navOpen }" aria-label="主导航">

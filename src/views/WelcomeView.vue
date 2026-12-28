@@ -120,13 +120,7 @@ const { router, showcaseCards, features, steps, enterPlatform } = useWelcomeView
 
   <footer class="welcome-footer" id="welcomeFooter">
     <div class="welcome-footer-brand">
-      <div class="brand-stack" aria-label="陕西科技大学镐京学院 · 科大讯飞 · 校园学习平台">
-        <img class="brand-logo" src="/assets/haojing-logo.png" alt="陕西科技大学镐京学院" width="300" height="42" />
-        <div class="brand-row">
-          <img class="brand-logo-sub" src="/assets/iflytek-logo.png" alt="科大讯飞 iFLYTEK" width="90" height="30" />
-          <span class="brand-title">校园学习平台</span>
-        </div>
-      </div>
+      <span class="brand-title">校园学习平台</span>
     </div>
     <div class="welcome-footer-links">
       <button type="button" class="text-link" @click="router.push({ name: 'login' })">账号登录</button>

@@ -13,14 +13,8 @@ const { theme, goHome, goLogin, goWelcome, onThemeToggle, scrollToFeatures } = u
     </div>
 
     <header class="welcome-header">
-      <a class="brand" href="/welcome" aria-label="陕西科技大学镐京学院学习平台介绍页" @click.prevent="goWelcome">
-        <div class="brand-stack">
-          <img class="brand-logo" src="/assets/haojing-logo.png" alt="陕西科技大学镐京学院" width="300" height="42" />
-          <div class="brand-row">
-            <img class="brand-logo-sub" src="/assets/iflytek-logo.png" alt="科大讯飞 iFLYTEK" width="90" height="30" />
-            <span class="brand-title">校园学习平台</span>
-          </div>
-        </div>
+      <a class="brand" href="/welcome" aria-label="校园学习平台介绍页" @click.prevent="goWelcome">
+        <span class="brand-title brand-wordmark">校园学习平台</span>
       </a>
 
       <div class="welcome-header-actions">
