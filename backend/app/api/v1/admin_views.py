@@ -39,6 +39,7 @@ from app.models.moderation import (
 )
 from app.models.resources import Category, Resource, ResourceOfficialNotice, ResourceTag, Tag
 from app.models.users import User
+from app.services import prompt_service
 from app.services.audit_service import record_audit
 from app.services.moderation_rules import create_rule_version
 from app.services.notification_service import notify
@@ -678,6 +679,141 @@ def list_agent_runs(
         for r in rows
     ]
     return {"total": len(items), "items": items, "limit": limit, "offset": offset}
+
+
+# ═════════════════════════════════════════════════════════════
+# Agent 提示词管理（版本化：保存/回滚/恢复默认都生成新版本）
+# ═════════════════════════════════════════════════════════════
+class AgentPromptSaveBody(BaseModel):
+    content: str = Field(min_length=1, max_length=8000)
+    reason: str = Field(min_length=1, max_length=500, description="修改理由，不可为空")
+
+
+class AgentPromptRollbackBody(BaseModel):
+    version: int = Field(ge=1)
+    reason: str = Field(min_length=1, max_length=500, description="回滚理由，不可为空")
+
+
+class AgentPromptResetBody(BaseModel):
+    reason: str = Field(min_length=1, max_length=500, description="恢复默认的理由，不可为空")
+
+
+@router.get("/agent-prompts")
+def list_agent_prompts(ctx: RequiredUser, db: DbSession) -> dict[str, Any]:
+    """三个 Agent 当前生效的系统提示词与版本信息。"""
+    _require_admin(ctx)
+    items = prompt_service.list_prompts(db)
+    return {"total": len(items), "items": items}
+
+
+@router.get("/agent-prompts/{agent_key}/versions")
+def list_agent_prompt_versions(
+    agent_key: str, ctx: RequiredUser, db: DbSession
+) -> dict[str, Any]:
+    """某个 Agent 的历史提示词版本（含全文，供查看与回滚）。"""
+    _require_admin(ctx)
+    try:
+        items = prompt_service.list_versions(db, agent_key)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"agent_key": agent_key, "total": len(items), "items": items}
+
+
+@router.post("/agent-prompts/{agent_key}")
+def save_agent_prompt(
+    agent_key: str,
+    payload: AgentPromptSaveBody,
+    ctx: RequiredUser,
+    db: DbSession,
+) -> dict[str, Any]:
+    """保存并启用新的提示词版本（旧版本保留，不清空历史）。"""
+    _require_admin(ctx)
+    try:
+        result = prompt_service.save_prompt_version(
+            db,
+            agent_key=agent_key,
+            content=payload.content,
+            reason=payload.reason,
+            created_by=ctx.user_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    record_audit(
+        db,
+        actor_type="user",
+        actor_id=ctx.user_id,
+        action="agent.prompt_update",
+        target_type="agent_prompt",
+        target_id=agent_key,
+        reason=payload.reason.strip(),
+        result=f"v{result.get('from_version', 0)} → v{result['version']}",
+    )
+    return result
+
+
+@router.post("/agent-prompts/{agent_key}/rollback")
+def rollback_agent_prompt(
+    agent_key: str,
+    payload: AgentPromptRollbackBody,
+    ctx: RequiredUser,
+    db: DbSession,
+) -> dict[str, Any]:
+    """回滚到指定历史版本：复制成新版本并启用，不删除历史。"""
+    _require_admin(ctx)
+    try:
+        result = prompt_service.rollback_prompt(
+            db,
+            agent_key=agent_key,
+            target_version=payload.version,
+            reason=payload.reason,
+            created_by=ctx.user_id,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    record_audit(
+        db,
+        actor_type="user",
+        actor_id=ctx.user_id,
+        action="agent.prompt_rollback",
+        target_type="agent_prompt",
+        target_id=agent_key,
+        reason=payload.reason.strip(),
+        result=f"v{result.get('from_version', 0)} → v{result['version']}（内容来自 v{payload.version}）",
+    )
+    return result
+
+
+@router.post("/agent-prompts/{agent_key}/reset-default")
+def reset_agent_prompt(
+    agent_key: str,
+    payload: AgentPromptResetBody,
+    ctx: RequiredUser,
+    db: DbSession,
+) -> dict[str, Any]:
+    """恢复代码内置默认提示词：同样生成一个新版本并启用。"""
+    _require_admin(ctx)
+    try:
+        result = prompt_service.reset_prompt_default(
+            db,
+            agent_key=agent_key,
+            reason=payload.reason,
+            created_by=ctx.user_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    record_audit(
+        db,
+        actor_type="user",
+        actor_id=ctx.user_id,
+        action="agent.prompt_reset",
+        target_type="agent_prompt",
+        target_id=agent_key,
+        reason=payload.reason.strip(),
+        result=f"v{result.get('from_version', 0)} → v{result['version']}（恢复默认）",
+    )
+    return result
 
 
 # ═════════════════════════════════════════════════════════════

@@ -267,9 +267,11 @@ def test_agent_version_is_recorded(db, monkeypatch):
     _make_provider(db)
     _fake_client(monkeypatch)
 
-    llm_service.chat(db, system="sys", user="x", agent_name=AGENT_SEARCH)
+    llm_service.chat(db, system="sys", user="x", agent_name=AGENT_SEARCH, prompt_version="v7")
 
-    assert _runs(db)[0].agent_version
+    run = _runs(db)[0]
+    assert run.agent_version
+    assert run.prompt_version == "v7"
 
 
 # ══════════════════════════════════════════════════════════════

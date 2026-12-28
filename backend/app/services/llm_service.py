@@ -328,6 +328,7 @@ def _log_run(
     token_usage: int | None = None,
     error_code: str | None = None,
     output_valid: bool | None = None,
+    prompt_version: str | None = None,
 ) -> None:
     """写一条 Agent 运行记录。
 
@@ -345,6 +346,7 @@ def _log_run(
         record_run(
             session,
             agent_name=agent_name,
+            prompt_version=prompt_version,
             final_status=final_status,
             input_text=input_text,
             duration_ms=duration_ms,
@@ -400,6 +402,7 @@ def chat(
     temperature: float | None = None,
     provider: LlmProvider | None = None,
     agent_name: str | None = None,
+    prompt_version: str | None = None,
     request_id: str | None = None,
     trace_id: str | None = None,
     user_id: str | None = None,
@@ -430,6 +433,7 @@ def chat(
         _log_run(
             db,
             agent_name=agent_name,
+            prompt_version=prompt_version,
             final_status="failed",
             error_code="llm_not_configured",
             request_id=request_id,
@@ -445,6 +449,7 @@ def chat(
         _log_run(
             db,
             agent_name=agent_name,
+            prompt_version=prompt_version,
             final_status="failed",
             error_code="llm_no_api_key",
             model_profile=provider.code,
@@ -461,6 +466,7 @@ def chat(
         _log_run(
             db,
             agent_name=agent_name,
+            prompt_version=prompt_version,
             final_status="failed",
             error_code="llm_no_model",
             model_profile=provider.code,
@@ -494,6 +500,7 @@ def chat(
         _log_run(
             db,
             agent_name=agent_name,
+            prompt_version=prompt_version,
             final_status="failed",
             error_code="llm_timeout",
             duration_ms=_elapsed_ms(started),
@@ -510,6 +517,7 @@ def chat(
         _log_run(
             db,
             agent_name=agent_name,
+            prompt_version=prompt_version,
             final_status="failed",
             error_code="llm_connection_failed",
             duration_ms=_elapsed_ms(started),
@@ -528,6 +536,7 @@ def chat(
         _log_run(
             db,
             agent_name=agent_name,
+            prompt_version=prompt_version,
             final_status="failed",
             error_code=f"llm_http_{resp.status_code}",
             duration_ms=_elapsed_ms(started),
@@ -547,6 +556,7 @@ def chat(
         _log_run(
             db,
             agent_name=agent_name,
+            prompt_version=prompt_version,
             final_status="failed",
             error_code="llm_non_json_response",
             duration_ms=_elapsed_ms(started),
@@ -574,6 +584,7 @@ def chat(
         _log_run(
             db,
             agent_name=agent_name,
+            prompt_version=prompt_version,
             final_status="failed",
             error_code="llm_empty_content",
             duration_ms=_elapsed_ms(started),
@@ -591,6 +602,7 @@ def chat(
     _log_run(
         db,
         agent_name=agent_name,
+        prompt_version=prompt_version,
         final_status="success",
         duration_ms=_elapsed_ms(started),
         model_name=data.get("model") or model,

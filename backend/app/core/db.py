@@ -110,6 +110,23 @@ def ensure_columns(db: Session) -> list[str]:
             ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
         )
     )
+    # Agent 提示词版本表：旧库同样随启动自动补建
+    db.execute(
+        text(
+            "CREATE TABLE IF NOT EXISTS agent_prompt_versions ("
+            "id VARCHAR(64) NOT NULL, "
+            "agent_key VARCHAR(32) NOT NULL, "
+            "version INT NOT NULL, "
+            "system_prompt TEXT NOT NULL, "
+            "change_reason VARCHAR(500) NOT NULL DEFAULT '', "
+            "created_by VARCHAR(64) NULL, "
+            "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+            "PRIMARY KEY (id), "
+            "UNIQUE KEY uq_agent_prompt_version (agent_key, version), "
+            "KEY ix_agent_prompt_agent_created (agent_key, created_at)"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+        )
+    )
     # 账号恢复 / 教师资格确认 / 隐私设置（M16）：旧库同样随启动自动补建。
     for ddl in (
         "CREATE TABLE IF NOT EXISTS password_reset_requests ("

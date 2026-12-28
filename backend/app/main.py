@@ -66,6 +66,9 @@ async def lifespan(app: FastAPI):
             added = ensure_columns(db)
             if added:
                 logger.info("已补齐列：%s", "、".join(added))
+            from app.services.prompt_service import ensure_default_prompts
+
+            ensure_default_prompts(db)
         finally:
             db.close()
     except Exception as exc:  # noqa: BLE001

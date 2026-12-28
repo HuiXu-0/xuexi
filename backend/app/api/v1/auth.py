@@ -160,7 +160,7 @@ def register(payload: RegisterRequest, db: DbSession) -> RegisterResponse:
     - 密码强度不足 / 邮箱格式不对 → 422（带可读理由）
     - 成功后直接返回 token，用户不必再登录一次
     """
-    if not get_settings().local_mode:
+    if not (get_settings().local_mode or get_settings().allow_self_registration):
         raise HTTPException(status_code=403, detail="暂不开放自行注册，请联系管理员核验身份并开通账号。")
     if not payload.agreement:
         raise HTTPException(status_code=422, detail="请先确认已阅读内容规则与隐私说明。")
@@ -181,6 +181,27 @@ def register(payload: RegisterRequest, db: DbSession) -> RegisterResponse:
     )
     result = _issue(db, user)
     return RegisterResponse(**result.model_dump())
+
+
+@router.get("/registration-policy")
+def registration_policy() -> dict[str, Any]:
+    """注册策略（公开）：登录页据此决定是否显示「注册账号」入口。
+
+    开放注册阶段只创建 student 账号；教师身份由管理员核验后授予，
+    管理员使用独立的固定账号，不开放注册。
+    """
+    settings = get_settings()
+    enabled = settings.local_mode or settings.allow_self_registration
+    return {
+        "enabled": enabled,
+        "roles": ["student"] if enabled else [],
+        "agreement_version": settings.agreement_version,
+        "message": (
+            "填写邮箱即可注册学生账号；教师身份需由管理员核验后授予。"
+            if enabled
+            else "自助注册暂不可用，请联系管理员核验身份并开通账号。"
+        ),
+    }
 
 
 @router.get("/me", response_model=MeResponse)

@@ -827,6 +827,20 @@ CREATE TABLE IF NOT EXISTS agent_configs (
   PRIMARY KEY (agent_key)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- ── Agent 提示词版本（只追加，不覆盖旧版）──────────────────────
+CREATE TABLE IF NOT EXISTS agent_prompt_versions (
+  id            VARCHAR(64)  NOT NULL,
+  agent_key     VARCHAR(32)  NOT NULL,
+  version       INT          NOT NULL,
+  system_prompt TEXT         NOT NULL,
+  change_reason VARCHAR(500) NOT NULL DEFAULT '',
+  created_by    VARCHAR(64)  NULL,
+  created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_agent_prompt_version (agent_key, version),
+  KEY ix_agent_prompt_agent_created (agent_key, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 -- ── 模型服务（LLM Provider）────────────────────────────────────
 -- 管理员可在管理端切换平台使用的模型服务（设计书 §7.8 的延伸）。
 -- api_key_enc 存的是**加密后**的密钥（服务层用应用 SECRET_KEY 派生密钥加密），

@@ -21,6 +21,21 @@ export function useLoginViewModel() {
    * （与后端 ALLOW_SEED_ACCOUNTS=true 配套）。正式环境不要开启。
    */
   const localMode = import.meta.env.DEV || import.meta.env.VITE_SHOW_DEMO_ACCOUNTS === 'true'
+
+  /** 注册开关由后端策略决定（预览环境开放邮箱注册；正式试点关闭后隐藏注册入口） */
+  const registrationEnabled = ref(import.meta.env.DEV)
+  const agreementVersion = ref('')
+
+  async function loadRegistrationPolicy() {
+    if (!API_BASE) return
+    try {
+      const data = await apiFetch('/api/auth/registration-policy', { auth: false })
+      registrationEnabled.value = !!data?.enabled
+      agreementVersion.value = data?.agreement_version || ''
+    } catch (_) {
+      /* 策略接口不可达时保持默认（本地开发仍可注册，生产默认关闭） */
+    }
+  }
   const mode = ref('login')
   const isRegister = computed(() => mode.value === 'register')
 
@@ -117,7 +132,7 @@ export function useLoginViewModel() {
 
   const subtitle = computed(() =>
     isRegister.value
-      ? '填写邮箱与显示名称。密码至少 8 位，须含字母和数字。此处仅供本地测试注册。'
+      ? '填写邮箱与显示名称。密码至少 8 位，须含字母和数字。注册后默认是学生身份。'
       : '使用已开通的邮箱或用户名继续。'
   )
   const submitLabel = computed(() => (isRegister.value ? '创建账号' : '登录并继续'))
@@ -244,6 +259,7 @@ export function useLoginViewModel() {
           display_name: displayName.value.trim(),
           password: password.value,
           agreement: agreement.value,
+          agreement_version: agreementVersion.value || undefined,
         })
         setNotice('注册成功', '账号已创建，已为你自动登录。')
       } else {
@@ -361,6 +377,7 @@ export function useLoginViewModel() {
   }
 
   onMounted(() => {
+    loadRegistrationPolicy()
     try {
       const saved = localStorage.getItem('campus-auth-identifier')
       if (saved) {
@@ -374,6 +391,7 @@ export function useLoginViewModel() {
   return {
     router,
     localMode,
+    registrationEnabled,
     mode,
     isRegister,
     selectedRole,

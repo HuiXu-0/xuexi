@@ -1198,3 +1198,49 @@
     .page-section-head h2 { font-size: 17px; }
     .section-head h2 { font-size: 19px; }
   }
+
+  /* Agent 提示词管理 */
+  .prompt-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .prompt-tab {
+    display: inline-flex; align-items: center; gap: 8px; padding: 9px 13px;
+    border: 1px solid var(--line); border-radius: 11px; background: var(--surface);
+    color: var(--text-soft); font-size: 12px; cursor: pointer; transition: border-color .2s, color .2s, box-shadow .2s;
+  }
+  .prompt-tab strong { font-weight: 750; }
+  .prompt-tab span { font-size: 10.5px; color: var(--text-faint); }
+  .prompt-tab:hover { border-color: color-mix(in srgb, var(--green) 40%, var(--line)); color: var(--text); }
+  .prompt-tab.active {
+    border-color: var(--green); color: var(--text);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--green) 14%, transparent);
+  }
+  .prompt-tab.active span { color: var(--green); font-weight: 700; }
+  .prompt-panel { padding: 20px 22px; }
+  .prompt-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+  .prompt-head h3 { margin: 0; font-size: 15px; }
+  .prompt-head p { margin: 5px 0 0; font-size: 11.5px; color: var(--text-soft); line-height: 1.7; }
+  .prompt-note { margin: 12px 0 14px; padding: 9px 11px; border-radius: 9px; background: var(--surface-tint); color: var(--text-soft); font-size: 11px; line-height: 1.7; }
+  .prompt-field-label { display: block; margin-bottom: 6px; font-size: 11.5px; font-weight: 700; color: var(--text-soft); }
+  .prompt-editor {
+    width: 100%; min-height: 260px; padding: 12px 13px; border: 1px solid var(--line);
+    border-radius: 12px; background: var(--page); color: var(--text);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Microsoft YaHei", monospace;
+    font-size: 12px; line-height: 1.75; resize: vertical;
+  }
+  .prompt-editor:focus { outline: none; border-color: var(--green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 14%, transparent); }
+  .prompt-history { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); }
+  .prompt-history h4 { margin: 0 0 10px; font-size: 13px; }
+  .prompt-version-list { display: flex; flex-direction: column; gap: 10px; }
+  .prompt-version { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: var(--page); }
+  .prompt-version-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .prompt-version-title { display: flex; align-items: center; gap: 7px; }
+  .prompt-version-reason { margin: 7px 0 8px; font-size: 11.5px; color: var(--text-soft); line-height: 1.65; overflow-wrap: anywhere; }
+  .prompt-version-content {
+    margin: 10px 0 0; padding: 11px 12px; border: 1px solid var(--line); border-radius: 9px;
+    background: var(--surface); color: var(--text-soft);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Microsoft YaHei", monospace;
+    font-size: 11.5px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 340px; overflow: auto;
+  }
+  @media (max-width: 780px) {
+    .prompt-panel { padding: 16px; }
+    .prompt-editor { min-height: 220px; font-size: 11.5px; }
+  }

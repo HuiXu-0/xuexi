@@ -2,7 +2,7 @@
 import AppIcon from '../components/AppIcon.vue'
 import { useLoginViewModel } from '../viewmodels/views/LoginViewModel.js'
 
-const { router, localMode, mode, isRegister, selectedRole, roleOptions, pickDemoAccount, identifier, displayName, password, confirmPassword, remember, agreement, showPassword, submitting, showConfirm, identifierRef, displayNameRef, passwordRef, confirmRef, demoEnterRef, errors, notice, intro, title, subtitle, submitLabel, demoEnterLabel, strength, hasMinLength, hasMixed, setMode, onSubmit, resetOpen, resetCode, resetNewPassword, resetBusy, resetError, resetMessage, openReset, requestReset, confirmReset, enterPlatform, API_BASE } = useLoginViewModel()
+const { router, localMode, registrationEnabled, mode, isRegister, selectedRole, roleOptions, pickDemoAccount, identifier, displayName, password, confirmPassword, remember, agreement, showPassword, submitting, showConfirm, identifierRef, displayNameRef, passwordRef, confirmRef, demoEnterRef, errors, notice, intro, title, subtitle, submitLabel, demoEnterLabel, strength, hasMinLength, hasMixed, setMode, onSubmit, resetOpen, resetCode, resetNewPassword, resetBusy, resetError, resetMessage, openReset, requestReset, confirmReset, enterPlatform, API_BASE } = useLoginViewModel()
 </script>
 
 <template>
@@ -38,7 +38,7 @@ const { router, localMode, mode, isRegister, selectedRole, roleOptions, pickDemo
         <p>{{ subtitle }}</p>
       </div>
 
-      <div v-if="localMode" class="auth-tabs" role="tablist" aria-label="登录或注册">
+      <div v-if="registrationEnabled" class="auth-tabs" role="tablist" aria-label="登录或注册">
         <!-- 滑动指示器：切换时用位移过渡，比直接变色更有方向感 -->
         <span class="auth-tabs-indicator" :class="{ 'on-register': isRegister }" aria-hidden="true"></span>
         <button
@@ -333,8 +333,8 @@ const { router, localMode, mode, isRegister, selectedRole, roleOptions, pickDemo
 
       <div v-if="API_BASE" class="auth-demo-note">
         <AppIcon name="i-info" />
-        <span v-if="localMode">账号为真实账号：注册后默认是学生身份，教师与平台管理员需由管理员在「账号与权限」中授予。演示账号仅用于本地体验。</span>
-        <span v-else>自助注册暂不可用。请联系试点管理员核验身份并开通账号。</span>
+        <span v-if="registrationEnabled">注册后默认是学生身份；教师身份需由管理员核验后授予。演示账号仅用于体验。</span>
+        <span v-else>自助注册暂不可用。请联系管理员核验身份并开通账号。</span>
       </div>
 
       <div class="auth-back">

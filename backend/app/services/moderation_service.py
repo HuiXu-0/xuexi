@@ -288,7 +288,7 @@ def analyze_case(
         reasoning=semantic.get("reasoning") or (det.hard_fail_detail if det.hard_fail else ""),
         rule_version=";".join(sorted({h.rule_version for h in det.hits if h.rule_version})),
         model_version=_active_model_name(db) if semantic_available else None,
-        prompt_version=None,
+        prompt_version=semantic.get("prompt_version"),
         confidence=semantic.get("confidence"),
         produced_by="agent" if semantic_available else "rule_engine",
         created_at=datetime.now(),

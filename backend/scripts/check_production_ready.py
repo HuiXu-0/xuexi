@@ -103,6 +103,15 @@ def check_settings(settings) -> list[Finding]:
                 "仅限预览/演示部署，真实试点前必须关闭并配置受控名单",
             )
         )
+    if getattr(settings, "allow_self_registration", False):
+        findings.append(
+            Finding(
+                "warn",
+                "ALLOW_SELF_REGISTRATION",
+                "ALLOW_SELF_REGISTRATION 开启：非本地环境开放邮箱自助注册（一律学生账号）；"
+                "仅限预览/演示部署，真实试点前必须关闭并配置受控名单",
+            )
+        )
     if not settings.rate_limit_enabled:
         findings.append(
             Finding("error", "RATE_LIMIT_ENABLED", "限流被关闭；生产必须开启")

@@ -5,7 +5,7 @@ import AgentSlot from '../../components/AgentSlot.vue'
 import AdminReasonForm from '../../components/AdminReasonForm.vue'
 import { useAdminAgentsViewModel } from '../../viewmodels/views/admin/AdminAgentsViewModel.js'
 
-const { localMode, configError, loadConfigs, recentRuns, runsError, runStats, agentNameLabels, formatRunTime, configs, pending, newThreshold, newScope, actionDef, ask, cancel, confirm } = useAdminAgentsViewModel()
+const { localMode, configError, loadConfigs, recentRuns, runsError, runStats, agentNameLabels, formatRunTime, configs, pending, newThreshold, newScope, actionDef, ask, cancel, confirm, prompts, promptsLoading, promptsError, activePromptKey, draftPrompt, promptReason, promptSaving, promptVersions, versionsLoading, versionsError, expandedVersion, currentPrompt, promptDirty, loadPrompts, loadVersions, selectPrompt, savePrompt, rollbackPrompt, resetPrompt, toggleVersion } = useAdminAgentsViewModel()
 </script>
 
 <template>
@@ -87,6 +87,141 @@ const { localMode, configError, loadConfigs, recentRuns, runsError, runStats, ag
         @cancel="cancel"
         @confirm="confirm"
       />    </div>
+
+    <!-- 提示词管理：三个 Agent 的系统提示词（版本化，保存/回滚/恢复默认） -->
+    <section class="page-section mt-18" id="agentPrompts">
+      <div class="page-section-head">
+        <div>
+          <h2>提示词管理</h2>
+          <p>编辑三个 Agent 的系统提示词。每次保存都会生成新版本并立即生效，旧版本永久保留，可查看或回滚。</p>
+        </div>
+        <button class="mini-btn" :disabled="promptsLoading" @click="loadPrompts">刷新</button>
+      </div>
+
+      <p v-if="promptsError" role="alert">提示词读取失败：{{ promptsError }} <button class="mini-btn" @click="loadPrompts">重试</button></p>
+
+      <template v-else>
+        <div class="prompt-tabs" role="tablist" aria-label="选择要编辑的 Agent 提示词">
+          <button
+            v-for="p in prompts"
+            :key="p.agent_key"
+            type="button"
+            role="tab"
+            class="prompt-tab"
+            :class="{ active: activePromptKey === p.agent_key }"
+            :aria-selected="String(activePromptKey === p.agent_key)"
+            @click="selectPrompt(p.agent_key)"
+          >
+            <strong>{{ p.short_name }}</strong>
+            <span>{{ p.version_label }}</span>
+          </button>
+        </div>
+
+        <div v-if="promptsLoading && !currentPrompt" class="page-callout">正在读取提示词…</div>
+
+        <div v-if="currentPrompt" class="page-panel prompt-panel">
+          <div class="prompt-head">
+            <div>
+              <h3>{{ currentPrompt.name }}</h3>
+              <p>{{ currentPrompt.description }}</p>
+            </div>
+            <div class="admin-item-meta">
+              <span class="admin-item-chip">当前版本 {{ currentPrompt.version_label }}</span>
+              <span class="admin-item-chip">{{ draftPrompt.length }} / {{ currentPrompt.max_chars }} 字</span>
+              <span class="admin-item-chip">{{ formatRunTime(currentPrompt.created_at) }}</span>
+              <span class="admin-item-chip" :class="currentPrompt.is_default ? 'green' : 'amber'">
+                {{ currentPrompt.is_default ? '内置默认' : '已自定义' }}
+              </span>
+            </div>
+          </div>
+
+          <p class="prompt-note">{{ currentPrompt.note }}</p>
+
+          <label class="prompt-field-label" :for="'promptEditor-' + activePromptKey">系统提示词</label>
+          <textarea
+            :id="'promptEditor-' + activePromptKey"
+            v-model="draftPrompt"
+            class="prompt-editor"
+            :maxlength="currentPrompt.max_chars"
+            spellcheck="false"
+          ></textarea>
+
+          <div class="form-row mt-10">
+            <label for="promptReason">修改理由（保存、回滚、恢复默认都必须填写，会写入审计记录）</label>
+            <input
+              id="promptReason"
+              v-model="promptReason"
+              maxlength="480"
+              placeholder="例如：补充竞赛类查询的意图识别规则"
+              class="page-select select-full"
+            />
+          </div>
+          <div class="page-actions mt-10">
+            <button
+              class="solid-btn"
+              type="button"
+              :disabled="promptSaving || !promptDirty || !promptReason.trim()"
+              @click="savePrompt"
+            >
+              {{ promptSaving ? '保存中…' : '保存并启用新版本' }}
+            </button>
+            <button
+              class="outline-btn"
+              type="button"
+              :disabled="promptSaving || !promptReason.trim() || currentPrompt.is_default"
+              @click="resetPrompt"
+            >
+              恢复内置默认
+            </button>
+          </div>
+          <p class="auth-case-note">
+            提示：只能修改系统提示词；用户消息拼接、JSON 输出结构与服务端校验不会随提示词改变，模型不能借此绕过权限或人工复核。
+          </p>
+
+          <div class="prompt-history">
+            <h4>历史版本</h4>
+            <p v-if="versionsLoading">正在加载版本历史…</p>
+            <p v-else-if="versionsError" role="alert">
+              {{ versionsError }}
+              <button class="mini-btn" @click="loadVersions(activePromptKey)">重试</button>
+            </p>
+            <p v-else-if="!promptVersions.length" class="auth-case-note">还没有版本记录。</p>
+            <div v-else class="prompt-version-list">
+              <div v-for="v in promptVersions" :key="v.version" class="prompt-version">
+                <div class="prompt-version-head">
+                  <div class="prompt-version-title">
+                    <strong>{{ v.version_label }}</strong>
+                    <span v-if="v.is_active" class="page-badge green">当前启用</span>
+                    <span v-if="v.is_default" class="page-badge gray">内置默认</span>
+                  </div>
+                  <div class="admin-item-meta">
+                    <span class="admin-item-chip">{{ formatRunTime(v.created_at) }}</span>
+                    <span class="admin-item-chip">{{ v.char_count }} 字</span>
+                    <span v-if="v.created_by" class="admin-item-chip">{{ v.created_by }}</span>
+                  </div>
+                </div>
+                <p class="prompt-version-reason">{{ v.change_reason || '—' }}</p>
+                <div class="page-actions">
+                  <button class="mini-btn" type="button" @click="toggleVersion(v.version)">
+                    {{ expandedVersion === v.version ? '收起全文' : '查看全文' }}
+                  </button>
+                  <button
+                    v-if="!v.is_active"
+                    class="mini-btn"
+                    type="button"
+                    :disabled="promptSaving || !promptReason.trim()"
+                    @click="rollbackPrompt(v.version)"
+                  >
+                    回滚到此版本
+                  </button>
+                </div>
+                <pre v-if="expandedVersion === v.version" class="prompt-version-content">{{ v.system_prompt }}</pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </template>
+    </section>
 
     <!-- 审核 Agent 承载区：设计书 §8.3，构建方式确定后在此接入实际功能 -->
     <AgentSlot agent-key="moderation" class="mt-18" />

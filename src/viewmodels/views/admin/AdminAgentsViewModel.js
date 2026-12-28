@@ -96,9 +96,158 @@ export function useAdminAgentsViewModel() {
     return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
   }
 
+  /* ── 提示词管理（三个 Agent 的系统提示词，版本化）──────────────── */
+  const prompts = ref([])
+  const promptsLoading = ref(false)
+  const promptsError = ref('')
+  const activePromptKey = ref('search')
+  const draftPrompt = ref('')
+  const promptReason = ref('')
+  const promptSaving = ref(false)
+  const promptVersions = ref([])
+  const versionsLoading = ref(false)
+  const versionsError = ref('')
+  const expandedVersion = ref(0)
+
+  const currentPrompt = computed(
+    () => prompts.value.find((p) => p.agent_key === activePromptKey.value) || null,
+  )
+  const promptDirty = computed(
+    () => !!currentPrompt.value && draftPrompt.value.trim() !== (currentPrompt.value.system_prompt || '').trim(),
+  )
+
+  async function loadVersions(key) {
+    versionsLoading.value = true
+    versionsError.value = ''
+    try {
+      const data = await apiFetch(`/api/admin/agent-prompts/${encodeURIComponent(key)}/versions`)
+      promptVersions.value = data.items || []
+    } catch (err) {
+      versionsError.value = err?.message || '版本历史加载失败'
+      promptVersions.value = []
+    } finally {
+      versionsLoading.value = false
+    }
+  }
+
+  async function loadPrompts() {
+    promptsLoading.value = true
+    promptsError.value = ''
+    try {
+      const data = await apiFetch('/api/admin/agent-prompts')
+      prompts.value = data.items || []
+      if (!prompts.value.some((p) => p.agent_key === activePromptKey.value)) {
+        activePromptKey.value = prompts.value[0]?.agent_key || 'search'
+      }
+      const cur = prompts.value.find((p) => p.agent_key === activePromptKey.value)
+      draftPrompt.value = cur?.system_prompt || ''
+      if (cur) await loadVersions(cur.agent_key)
+    } catch (err) {
+      promptsError.value = err?.message || '提示词读取失败'
+      prompts.value = []
+    } finally {
+      promptsLoading.value = false
+    }
+  }
+
+  async function selectPrompt(key) {
+    activePromptKey.value = key
+    promptReason.value = ''
+    expandedVersion.value = 0
+    const cur = prompts.value.find((p) => p.agent_key === key)
+    draftPrompt.value = cur?.system_prompt || ''
+    await loadVersions(key)
+  }
+
+  function applyPromptResult(res) {
+    const idx = prompts.value.findIndex((p) => p.agent_key === res.agent_key)
+    if (idx >= 0) {
+      prompts.value = prompts.value.map((p, i) => (i === idx ? { ...p, ...res } : p))
+    }
+    draftPrompt.value = res.system_prompt || ''
+    promptReason.value = ''
+    expandedVersion.value = 0
+    loadVersions(res.agent_key)
+  }
+
+  async function savePrompt() {
+    const cur = currentPrompt.value
+    if (!cur || promptSaving.value) return
+    if (!promptReason.value.trim()) {
+      showToast('请填写修改理由（会写入审计记录）。')
+      return
+    }
+    if (!draftPrompt.value.trim()) {
+      showToast('系统提示词不能为空。')
+      return
+    }
+    promptSaving.value = true
+    try {
+      const res = await apiFetch(`/api/admin/agent-prompts/${encodeURIComponent(cur.agent_key)}`, {
+        method: 'POST',
+        body: { content: draftPrompt.value, reason: promptReason.value.trim() },
+      })
+      applyPromptResult(res)
+      showToast(`已保存并启用 v${res.version}，下一次 Agent 调用立即生效。`)
+    } catch (err) {
+      showToast(err?.message || '保存提示词失败。')
+    } finally {
+      promptSaving.value = false
+    }
+  }
+
+  async function rollbackPrompt(version) {
+    const cur = currentPrompt.value
+    if (!cur || promptSaving.value) return
+    if (!promptReason.value.trim()) {
+      showToast('回滚前请先在上方填写修改理由。')
+      return
+    }
+    promptSaving.value = true
+    try {
+      const res = await apiFetch(
+        `/api/admin/agent-prompts/${encodeURIComponent(cur.agent_key)}/rollback`,
+        { method: 'POST', body: { version, reason: promptReason.value.trim() } },
+      )
+      applyPromptResult(res)
+      showToast(`已回滚到 v${version} 的内容并生成 v${res.version}（历史保留）。`)
+    } catch (err) {
+      showToast(err?.message || '回滚失败。')
+    } finally {
+      promptSaving.value = false
+    }
+  }
+
+  async function resetPrompt() {
+    const cur = currentPrompt.value
+    if (!cur || promptSaving.value) return
+    if (!promptReason.value.trim()) {
+      showToast('恢复默认前请先在上方填写修改理由。')
+      return
+    }
+    promptSaving.value = true
+    try {
+      const res = await apiFetch(
+        `/api/admin/agent-prompts/${encodeURIComponent(cur.agent_key)}/reset-default`,
+        { method: 'POST', body: { reason: promptReason.value.trim() } },
+      )
+      applyPromptResult(res)
+      showToast(`已恢复内置默认提示词并生成 v${res.version}。`)
+    } catch (err) {
+      showToast(err?.message || '恢复默认失败。')
+    } finally {
+      promptSaving.value = false
+    }
+  }
+
+  function toggleVersion(version) {
+    expandedVersion.value = expandedVersion.value === version ? 0 : version
+  }
+
   onMounted(() => {
     loadConfigs()
     loadRuns()
+    loadPrompts()
   })
 
   const configs = computed(() => {
@@ -228,5 +377,25 @@ export function useAdminAgentsViewModel() {
     ask,
     cancel,
     confirm,
+    prompts,
+    promptsLoading,
+    promptsError,
+    activePromptKey,
+    draftPrompt,
+    promptReason,
+    promptSaving,
+    promptVersions,
+    versionsLoading,
+    versionsError,
+    expandedVersion,
+    currentPrompt,
+    promptDirty,
+    loadPrompts,
+    loadVersions,
+    selectPrompt,
+    savePrompt,
+    rollbackPrompt,
+    resetPrompt,
+    toggleVersion,
   }
 }

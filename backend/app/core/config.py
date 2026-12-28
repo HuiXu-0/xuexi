@@ -35,13 +35,16 @@ class Settings(BaseSettings):
     # u_admin 与 @campus.test 邮箱）登录。默认关闭；真实试点前必须关闭并配置
     # CAMPUS_USER_IDS，否则等于跳过了校园身份核验。
     allow_seed_accounts: bool = False
+    # 开放邮箱自助注册（预览/演示部署用）：开启后非本地环境也允许注册新账号，
+    # 新账号一律为 student；正式试点前必须关闭并改用受控开通名单。
+    allow_self_registration: bool = False
 
     @property
     def local_mode(self) -> bool:
         return self.app_env in {"development", "test"}
 
     def campus_access(self, user_id: str, email: str | None) -> bool:
-        if self.local_mode:
+        if self.local_mode or self.allow_self_registration:
             return True
         seed_id = user_id in {"u_student", "u_teacher", "u_admin"}
         seed_email = (email or "").lower().endswith("@campus.test")

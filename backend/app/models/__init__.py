@@ -10,7 +10,7 @@ from app.models.account_ops import (
     TeacherConfirmation,
     UserPrivacySetting,
 )
-from app.models.agent_ops import AgentConfig, AgentFeedback, AgentRun
+from app.models.agent_ops import AgentConfig, AgentFeedback, AgentPromptVersion, AgentRun
 from app.models.audit import AuditEvent
 from app.models.notification import Notification
 from app.models.llm_providers import LlmProvider
@@ -82,6 +82,7 @@ __all__ = [
     "TeacherQuestion",
     "AgentConfig",
     "AgentFeedback",
+    "AgentPromptVersion",
     "AgentRun",
     "AuditEvent",
     "LlmProvider",
