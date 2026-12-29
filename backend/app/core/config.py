@@ -58,6 +58,10 @@ class Settings(BaseSettings):
     # Cloudflare Turnstile 人机验证（两把钥匙都配置后启用校验）
     turnstile_site_key: str = ""
     turnstile_secret_key: str = ""
+    # 发送验证码入口固定使用的 action 名（与前端 render 时传的 action 一致）
+    turnstile_action: str = "register_email_code"
+    # 允许通过验证的前端域名（逗号分隔，如 campus.intellilearnhub.com）；留空则不校域名
+    turnstile_hostnames: str = ""
 
     @property
     def email_delivery_configured(self) -> bool:

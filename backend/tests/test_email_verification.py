@@ -144,13 +144,24 @@ def test_turnstile_required_when_configured(client, monkeypatch):
 
     class _Resp:
         def json(self):
-            return {"success": True}
+            return {"success": True, "action": "register_email_code"}
 
     monkeypatch.setattr(email_service.httpx, "post", lambda *a, **k: _Resp())
     with_token = client.post(
         "/api/auth/email-code", json={"email": _email(), "turnstile_token": "tok"}
     )
     assert with_token.status_code == 200, with_token.text
+
+    # action 不匹配的 token 不能用于发送验证码
+    class _WrongAction:
+        def json(self):
+            return {"success": True, "action": "other_form"}
+
+    monkeypatch.setattr(email_service.httpx, "post", lambda *a, **k: _WrongAction())
+    wrong = client.post(
+        "/api/auth/email-code", json={"email": _email(), "turnstile_token": "tok"}
+    )
+    assert wrong.status_code == 400
 
 
 def test_local_mode_returns_dev_code_when_smtp_missing(client, monkeypatch):

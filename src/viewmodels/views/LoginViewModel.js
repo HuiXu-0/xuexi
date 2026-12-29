@@ -297,6 +297,7 @@ export function useLoginViewModel() {
     try {
       turnstileWidgetId = window.turnstile.render(el, {
         sitekey: turnstileSiteKey.value,
+        action: 'register_email_code',
         callback: (token) => {
           turnstileToken.value = token || ''
           errors.emailCode = ''

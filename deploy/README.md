@@ -82,7 +82,9 @@ ALLOW_SEED_ACCOUNTS=true
 
 ## 邮箱验证码注册与 Turnstile
 
-开放自助注册（`ALLOW_SELF_REGISTRATION=true`）时，注册必须先通过「发送验证码 → 填写验证码」，后端用 SMTP 发 6 位验证码。默认对接 **Cloudflare Email Service**：
+开放自助注册（`ALLOW_SELF_REGISTRATION=true`）时，注册必须先通过「发送验证码 → 填写验证码」，后端用 SMTP 发 6 位验证码。**当前预览部署用 Resend 免费版**（可发任意收件人）：`SMTP_HOST=smtp.resend.com` / `SMTP_PORT=465` / `SMTP_USERNAME=resend` / `SMTP_PASSWORD=re_...`，发件地址须在 Resend 已验证域名下。
+
+下方是 **Cloudflare Email Service** 方案（注意：Workers Free 只能发给已验证地址，面向外部注册需 Workers Paid；且 Cloudflare Turnstile 若误选「中国」区域需改用 `challenges.cloudflare-cn.com` 并需企业版，建议选「世界其他地区 / Rest of World」）：
 
 | 环境变量 | 说明 |
 |---|---|

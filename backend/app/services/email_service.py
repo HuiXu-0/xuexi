@@ -83,11 +83,15 @@ def _send_mail(to_email: str, subject: str, body: str, settings) -> None:
 
 
 def verify_turnstile(token: str | None, remote_ip: str = "", settings=None) -> bool:
-    """校验 Cloudflare Turnstile token；未配置密钥时跳过（返回 True）。"""
+    """校验 Cloudflare Turnstile token；未配置密钥时跳过（返回 True）。
+
+    除 success 外，若配置了 action / hostnames，会一并核对，防止 token 被
+    从其他表单或别的站点复用。校验失败一律按未通过处理。
+    """
     settings = settings or get_settings()
     if not settings.turnstile_enabled:
         return True
-    if not token:
+    if not token or len(token) > 2048:
         return False
     try:
         resp = httpx.post(
@@ -99,10 +103,25 @@ def verify_turnstile(token: str | None, remote_ip: str = "", settings=None) -> b
             },
             timeout=8,
         )
-        return bool(resp.json().get("success"))
+        result = resp.json()
     except Exception as exc:  # noqa: BLE001
         logger.warning("Turnstile 校验失败：%s", exc)
         return False
+    if not result.get("success"):
+        return False
+    expected_action = (settings.turnstile_action or "").strip()
+    if expected_action and result.get("action") != expected_action:
+        logger.warning("Turnstile action 不匹配：%s", result.get("action"))
+        return False
+    allowed_hosts = {
+        host.strip().lower()
+        for host in (settings.turnstile_hostnames or "").split(",")
+        if host.strip()
+    }
+    if allowed_hosts and str(result.get("hostname") or "").lower() not in allowed_hosts:
+        logger.warning("Turnstile hostname 不在允许列表：%s", result.get("hostname"))
+        return False
+    return True
 
 
 def send_registration_code(
