@@ -110,6 +110,25 @@ def ensure_columns(db: Session) -> list[str]:
             ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
         )
     )
+    # 邮箱验证码表：旧库同样随应用启动自动补建
+    db.execute(
+        text(
+            "CREATE TABLE IF NOT EXISTS email_verification_codes ("
+            "id VARCHAR(64) NOT NULL, "
+            "email VARCHAR(255) NOT NULL, "
+            "purpose VARCHAR(32) NOT NULL DEFAULT 'register', "
+            "code_hash VARCHAR(128) NOT NULL, "
+            "salt VARCHAR(64) NOT NULL, "
+            "expires_at DATETIME NOT NULL, "
+            "consumed_at DATETIME NULL, "
+            "attempts INT NOT NULL DEFAULT 0, "
+            "request_ip VARCHAR(64) NOT NULL DEFAULT '', "
+            "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+            "PRIMARY KEY (id), "
+            "KEY ix_email_codes_lookup (email, purpose, created_at)"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+        )
+    )
     # Agent 提示词版本表：旧库同样随启动自动补建
     db.execute(
         text(

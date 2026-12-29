@@ -5,7 +5,7 @@
  * View 只允许解构返回对象的键；内部实现可改，键名不随便动。
  * 依赖方向：View → ViewModel → Model（Model 不感知 ViewModel / View）。
  */
-import { ref, computed, reactive, onMounted } from "vue"
+import { ref, computed, reactive, onMounted, onUnmounted, nextTick, watch } from "vue"
 import { useRouter } from "vue-router"
 import { userRoles } from '../../models/data/dict.js'
 import { authStore } from '../../models/stores/auth.js'
@@ -25,6 +25,8 @@ export function useLoginViewModel() {
   /** 注册开关由后端策略决定（预览环境开放邮箱注册；正式试点关闭后隐藏注册入口） */
   const registrationEnabled = ref(import.meta.env.DEV)
   const agreementVersion = ref('')
+  /** Cloudflare Turnstile Site Key（后端策略下发；为空表示未启用人机验证） */
+  const turnstileSiteKey = ref('')
 
   async function loadRegistrationPolicy() {
     if (!API_BASE) return
@@ -32,6 +34,7 @@ export function useLoginViewModel() {
       const data = await apiFetch('/api/auth/registration-policy', { auth: false })
       registrationEnabled.value = !!data?.enabled
       agreementVersion.value = data?.agreement_version || ''
+      turnstileSiteKey.value = data?.turnstile_site_key || ''
     } catch (_) {
       /* 策略接口不可达时保持默认（本地开发仍可注册，生产默认关闭） */
     }
@@ -85,11 +88,25 @@ export function useLoginViewModel() {
   const passwordRef = ref(null)
   const confirmRef = ref(null)
   const demoEnterRef = ref(null)
+  const emailCodeRef = ref(null)
+
+  /** 邮箱验证码（注册必填；需先点「发送验证码」） */
+  const emailCode = ref('')
+  const codeSending = ref(false)
+  const codeSent = ref(false)
+  const codeCountdown = ref(0)
+  let codeTimer = null
+
+  /** Turnstile token：发送验证码时一并提交给后端校验 */
+  const turnstileToken = ref('')
+  let turnstileWidgetId = null
+  let turnstileScriptPromise = null
 
   /** 字段级错误：直接在输入框下方提示，不依赖页面底部的提示条 */
   const errors = reactive({
     identifier: '',
     displayName: '',
+    emailCode: '',
     password: '',
     confirm: '',
     agreement: '',
@@ -132,7 +149,7 @@ export function useLoginViewModel() {
 
   const subtitle = computed(() =>
     isRegister.value
-      ? '填写邮箱与显示名称。密码至少 8 位，须含字母和数字。注册后默认是学生身份。'
+      ? '填写邮箱并获取验证码。密码至少 8 位，须含字母和数字。注册后默认是学生身份。'
       : '使用已开通的邮箱或用户名继续。'
   )
   const submitLabel = computed(() => (isRegister.value ? '创建账号' : '登录并继续'))
@@ -170,6 +187,14 @@ export function useLoginViewModel() {
     confirmPassword.value = ''
     agreement.value = false
     demoEnterLabel.value = '用演示账号快速体验'
+    /* 邮箱验证码只对注册有效，切走时清掉并停止倒计时 */
+    emailCode.value = ''
+    codeSent.value = false
+    stopCountdown()
+    codeCountdown.value = 0
+    resetTurnstile()
+    /* 切到注册且已配置 Turnstile 时渲染人机验证组件 */
+    if (target === 'register' && turnstileSiteKey.value) renderTurnstile()
     /*
      * 这里**不自动聚焦**输入框。
      * 之前切换后 40ms 就把焦点交给首个输入框，而此时切换动画（260ms）还没结束 ——
@@ -193,6 +218,7 @@ export function useLoginViewModel() {
     const map = {
       identifier: identifierRef,
       displayName: displayNameRef,
+      emailCode: emailCodeRef,
       password: passwordRef,
       confirm: confirmRef,
     }
@@ -200,6 +226,147 @@ export function useLoginViewModel() {
     if (!el) return
     el.focus({ preventScroll: true })
     el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }
+
+  /* ── 邮箱验证码与人机验证 ─────────────────────────────────────
+   * 注册必须先向邮箱发送 6 位验证码并校验通过；
+   * 配置 Turnstile 时，发码前还要完成人机验证。
+   */
+  function stopCountdown() {
+    if (codeTimer) {
+      clearInterval(codeTimer)
+      codeTimer = null
+    }
+  }
+
+  function startCountdown(seconds) {
+    stopCountdown()
+    codeCountdown.value = Math.max(0, Math.floor(Number(seconds) || 0))
+    if (codeCountdown.value <= 0) return
+    codeTimer = setInterval(() => {
+      codeCountdown.value -= 1
+      if (codeCountdown.value <= 0) stopCountdown()
+    }, 1000)
+  }
+
+  function ensureTurnstileScript() {
+    if (typeof window !== 'undefined' && window.turnstile) return Promise.resolve()
+    if (!turnstileScriptPromise) {
+      turnstileScriptPromise = new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
+        script.async = true
+        script.defer = true
+        script.onload = () => resolve()
+        script.onerror = () => {
+          turnstileScriptPromise = null
+          reject(new Error('人机验证脚本加载失败'))
+        }
+        document.head.appendChild(script)
+      })
+    }
+    return turnstileScriptPromise
+  }
+
+  function resetTurnstile() {
+    turnstileToken.value = ''
+    try {
+      if (turnstileWidgetId != null && window.turnstile) window.turnstile.reset(turnstileWidgetId)
+    } catch (_) {
+      /* 忽略组件重置失败 */
+    }
+  }
+
+  async function renderTurnstile() {
+    if (!turnstileSiteKey.value || !isRegister.value) return
+    try {
+      await ensureTurnstileScript()
+    } catch (_) {
+      return
+    }
+    await nextTick()
+    const el = document.getElementById('turnstileWidget')
+    if (!el || !window.turnstile) return
+    if (turnstileWidgetId != null) {
+      try {
+        window.turnstile.remove(turnstileWidgetId)
+      } catch (_) {}
+      turnstileWidgetId = null
+    }
+    turnstileToken.value = ''
+    try {
+      turnstileWidgetId = window.turnstile.render(el, {
+        sitekey: turnstileSiteKey.value,
+        callback: (token) => {
+          turnstileToken.value = token || ''
+          errors.emailCode = ''
+        },
+        'expired-callback': () => {
+          turnstileToken.value = ''
+        },
+        'error-callback': () => {
+          turnstileToken.value = ''
+        },
+      })
+    } catch (_) {
+      /* 渲染失败时保留人工重试空间，不阻塞页面 */
+    }
+  }
+
+  async function sendEmailCode() {
+    errors.emailCode = ''
+    errors.identifier = ''
+    notice.visible = false
+    const email = identifier.value.trim()
+    if (!email) {
+      errors.identifier = '请先填写邮箱。'
+      focusField('identifier')
+      return
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      errors.identifier = '邮箱格式不正确，请检查后再试。'
+      focusField('identifier')
+      return
+    }
+    if (turnstileSiteKey.value && !turnstileToken.value) {
+      errors.emailCode = '请先完成下方人机验证。'
+      return
+    }
+    codeSending.value = true
+    try {
+      const data = await apiFetch('/api/auth/email-code', {
+        method: 'POST',
+        auth: false,
+        body: {
+          email,
+          turnstile_token: turnstileSiteKey.value ? turnstileToken.value : undefined,
+        },
+      })
+      codeSent.value = true
+      startCountdown(data?.cooldown_seconds ?? 60)
+      /* 本地开发未配置 SMTP 时后端会回传 dev_code，便于联调 */
+      if (data?.dev_code && !emailCode.value) emailCode.value = data.dev_code
+      setNotice('验证码已发送', data?.message || '请查收邮箱（含垃圾箱），验证码 10 分钟内有效。')
+      resetTurnstile()
+    } catch (err) {
+      const msg = err?.message || '发送失败，请稍后重试。'
+      const status = err?.status
+      if (status === 409) {
+        errors.identifier = msg
+        focusField('identifier')
+      } else if (status === 429) {
+        const wait = Number(err?.retryAfter) || Number(/(\d+)\s*秒/.exec(msg)?.[1]) || 60
+        startCountdown(wait)
+        errors.emailCode = msg
+      } else if (status === 400) {
+        errors.emailCode = msg
+      } else {
+        errors.emailCode = msg
+      }
+      resetTurnstile()
+    } finally {
+      codeSending.value = false
+    }
   }
 
   async function onSubmit() {
@@ -220,6 +387,16 @@ export function useLoginViewModel() {
       if (!displayName.value.trim()) {
         errors.displayName = '请填写平台显示名称。'
         focusField('displayName')
+        return
+      }
+      if (!emailCode.value.trim()) {
+        errors.emailCode = '请先填写邮箱验证码，点击「发送验证码」获取。'
+        focusField('emailCode')
+        return
+      }
+      if (!/^\d{6}$/.test(emailCode.value.trim())) {
+        errors.emailCode = '邮箱验证码为 6 位数字，请检查后重试。'
+        focusField('emailCode')
         return
       }
       if (password.value.length < 8) {
@@ -260,6 +437,7 @@ export function useLoginViewModel() {
           password: password.value,
           agreement: agreement.value,
           agreement_version: agreementVersion.value || undefined,
+          email_code: emailCode.value.trim(),
         })
         setNotice('注册成功', '账号已创建，已为你自动登录。')
       } else {
@@ -388,10 +566,24 @@ export function useLoginViewModel() {
     if (document.activeElement === document.body) identifierRef.value?.focus({ preventScroll: true })
   })
 
+  onUnmounted(stopCountdown)
+
+  /* 策略接口可能晚于用户切到注册标签返回：拿到 Site Key 后再渲染 Turnstile */
+  watch([isRegister, turnstileSiteKey], ([reg, key]) => {
+    if (reg && key) renderTurnstile()
+  })
+
   return {
     router,
     localMode,
     registrationEnabled,
+    turnstileSiteKey,
+    emailCode,
+    emailCodeRef,
+    codeSending,
+    codeSent,
+    codeCountdown,
+    sendEmailCode,
     mode,
     isRegister,
     selectedRole,

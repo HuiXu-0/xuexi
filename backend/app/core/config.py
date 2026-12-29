@@ -39,6 +39,34 @@ class Settings(BaseSettings):
     # 新账号一律为 student；正式试点前必须关闭并改用受控开通名单。
     allow_self_registration: bool = False
 
+    # ── 邮件发送（注册验证码）──
+    # 默认对接 Cloudflare Email Service 的 SMTP 提交入口：
+    #   host smtp.mx.cloudflare.net:465（SSL），username 固定 api_token，
+    #   密码是带 Email Sending: Edit 权限的 Cloudflare API Token。
+    smtp_host: str = "smtp.mx.cloudflare.net"
+    smtp_port: int = 465
+    smtp_username: str = "api_token"
+    smtp_password: str = ""
+    mail_from_email: str = ""
+    mail_from_name: str = "校园学习平台"
+    # 验证码：6 位数字、默认 10 分钟有效、60 秒内不能重发
+    email_code_ttl_minutes: int = 10
+    email_code_cooldown_seconds: int = 60
+    email_code_max_attempts: int = 5
+    email_code_email_hourly_limit: int = 5
+    email_code_ip_hourly_limit: int = 15
+    # Cloudflare Turnstile 人机验证（两把钥匙都配置后启用校验）
+    turnstile_site_key: str = ""
+    turnstile_secret_key: str = ""
+
+    @property
+    def email_delivery_configured(self) -> bool:
+        return bool(self.smtp_password and self.mail_from_email)
+
+    @property
+    def turnstile_enabled(self) -> bool:
+        return bool(self.turnstile_secret_key)
+
     @property
     def local_mode(self) -> bool:
         return self.app_env in {"development", "test"}

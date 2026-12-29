@@ -2,7 +2,7 @@
 import AppIcon from '../components/AppIcon.vue'
 import { useLoginViewModel } from '../viewmodels/views/LoginViewModel.js'
 
-const { router, localMode, registrationEnabled, mode, isRegister, selectedRole, roleOptions, pickDemoAccount, identifier, displayName, password, confirmPassword, remember, agreement, showPassword, submitting, showConfirm, identifierRef, displayNameRef, passwordRef, confirmRef, demoEnterRef, errors, notice, intro, title, subtitle, submitLabel, demoEnterLabel, strength, hasMinLength, hasMixed, setMode, onSubmit, resetOpen, resetCode, resetNewPassword, resetBusy, resetError, resetMessage, openReset, requestReset, confirmReset, enterPlatform, API_BASE } = useLoginViewModel()
+const { router, localMode, registrationEnabled, turnstileSiteKey, emailCode, emailCodeRef, codeSending, codeSent, codeCountdown, sendEmailCode, mode, isRegister, selectedRole, roleOptions, pickDemoAccount, identifier, displayName, password, confirmPassword, remember, agreement, showPassword, submitting, showConfirm, identifierRef, displayNameRef, passwordRef, confirmRef, demoEnterRef, errors, notice, intro, title, subtitle, submitLabel, demoEnterLabel, strength, hasMinLength, hasMixed, setMode, onSubmit, resetOpen, resetCode, resetNewPassword, resetBusy, resetError, resetMessage, openReset, requestReset, confirmReset, enterPlatform, API_BASE } = useLoginViewModel()
 </script>
 
 <template>
@@ -143,6 +143,39 @@ const { router, localMode, registrationEnabled, mode, isRegister, selectedRole, 
           <p v-if="errors.identifier" id="errIdentifier" role="alert" class="auth-error">{{ errors.identifier }}</p>
         </div>
 
+        <!-- 注册必须验证邮箱：先发送 6 位验证码，再凭码创建账号 -->
+        <div v-if="isRegister" class="auth-field auth-code-field" :class="{ filled: !!emailCode }">
+          <label for="authEmailCode">邮箱验证码</label>
+          <div class="auth-code-row">
+            <div class="auth-input-wrap" :class="{ 'is-error': errors.emailCode }">
+              <AppIcon name="i-shield" />
+              <input
+                id="authEmailCode"
+                ref="emailCodeRef"
+                v-model="emailCode"
+                inputmode="numeric"
+                maxlength="6"
+                autocomplete="one-time-code"
+                placeholder=" "
+                :aria-invalid="!!errors.emailCode"
+                :aria-describedby="errors.emailCode ? 'errEmailCode' : undefined"
+                required
+              />
+            </div>
+            <button
+              id="authSendCode"
+              class="outline-btn auth-send-code"
+              type="button"
+              :disabled="codeSending || codeCountdown > 0 || submitting"
+              @click="sendEmailCode"
+            >
+              {{ codeSending ? '发送中…' : codeCountdown > 0 ? `${codeCountdown}s 后重发` : codeSent ? '重新发送' : '发送验证码' }}
+            </button>
+          </div>
+          <p v-if="errors.emailCode" id="errEmailCode" role="alert" class="auth-error">{{ errors.emailCode }}</p>
+          <p v-else class="auth-code-hint">验证码 10 分钟内有效，仅可使用一次；未收到请检查垃圾箱。</p>
+        </div>
+
         <!--
           注册时的显示名称字段。
           原来这里是一个两列 grid（显示名称 + 学校/院系），D3 决定「学校/院系」
@@ -253,6 +286,9 @@ const { router, localMode, registrationEnabled, mode, isRegister, selectedRole, 
           <span>我已阅读平台的内容规则与隐私说明</span>
         </label>
         <p v-if="errors.agreement" id="errAgreement" role="alert" class="auth-error">{{ errors.agreement }}</p>
+
+        <!-- Cloudflare Turnstile 人机验证：后端配置 Site Key 时显示 -->
+        <div v-if="isRegister && turnstileSiteKey" id="turnstileWidget" class="auth-turnstile"></div>
 
         <button class="solid-btn auth-submit" type="submit" :disabled="submitting">
           {{ submitting ? '处理中…' : submitLabel }} <AppIcon name="i-arrow" />

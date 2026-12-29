@@ -12,6 +12,7 @@ from app.models.account_ops import (
 )
 from app.models.agent_ops import AgentConfig, AgentFeedback, AgentPromptVersion, AgentRun
 from app.models.audit import AuditEvent
+from app.models.email_verification import EmailVerificationCode
 from app.models.notification import Notification
 from app.models.llm_providers import LlmProvider
 from app.models.learning import (
@@ -75,6 +76,7 @@ from app.models.users import (
 
 __all__ = [
     "UserAgreement",
+    "EmailVerificationCode",
     "ForumGroupMember",
     "ForumJoinRequest",
     "ResourceCaseAuthorization",

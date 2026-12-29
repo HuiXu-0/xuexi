@@ -17,7 +17,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -28,6 +28,7 @@ from app.api.deps import DbSession, RequiredUser
 from app.models.account_ops import PasswordResetRequest
 from app.models.agreement import UserAgreement
 from app.models.users import User, UserRole
+from app.services import email_service
 from app.services import registration_service as reg
 from app.services.audit_service import record_audit
 from app.services.auth_service import create_access_token, hash_password, verify_password
@@ -74,6 +75,8 @@ class RegisterRequest(BaseModel):
     agreement_version: str | None = Field(
         default=None, max_length=32, description="同意的协议版本"
     )
+    # 邮箱验证码（非本地环境开放注册时必填，需先 POST /api/auth/email-code 获取）
+    email_code: str | None = Field(default=None, max_length=12, description="邮箱验证码")
 
 
 class RegisterResponse(LoginResponse):
@@ -160,21 +163,39 @@ def register(payload: RegisterRequest, db: DbSession) -> RegisterResponse:
     - 密码强度不足 / 邮箱格式不对 → 422（带可读理由）
     - 成功后直接返回 token，用户不必再登录一次
     """
-    if not (get_settings().local_mode or get_settings().allow_self_registration):
+    settings = get_settings()
+    if not (settings.local_mode or settings.allow_self_registration):
         raise HTTPException(status_code=403, detail="暂不开放自行注册，请联系管理员核验身份并开通账号。")
     if not payload.agreement:
         raise HTTPException(status_code=422, detail="请先确认已阅读内容规则与隐私说明。")
 
-    current_version = get_settings().agreement_version
+    current_version = settings.agreement_version
     if payload.agreement_version and payload.agreement_version != current_version:
         raise HTTPException(
             status_code=409,
             detail=f"协议已更新（当前版本 {current_version}），请刷新页面重新阅读并同意。",
         )
 
+    # 先做字段与邮箱占用校验，避免把用户唯一一次验证码消耗在失败请求上
+    email_value = reg.validate_email(payload.email)
+    reg.validate_display_name(payload.display_name)
+    reg.validate_password(payload.password)
+    if reg.email_taken(db, email_value):
+        raise HTTPException(status_code=409, detail="该邮箱已注册，请直接登录或联系管理员重置密码。")
+    # 非本地环境必须校验邮箱验证码（本地开发/测试保持可直接注册）
+    if not settings.local_mode:
+        if not payload.email_code:
+            raise HTTPException(status_code=422, detail="请先获取并填写邮箱验证码。")
+        try:
+            email_service.verify_registration_code(
+                db, email=email_value, code=payload.email_code, consume=True
+            )
+        except email_service.EmailCodeInvalid as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     user = reg.create_student_account(
         db,
-        email=payload.email,
+        email=email_value,
         display_name=payload.display_name,
         password=payload.password,
         agreement_version=current_version,
@@ -196,12 +217,65 @@ def registration_policy() -> dict[str, Any]:
         "enabled": enabled,
         "roles": ["student"] if enabled else [],
         "agreement_version": settings.agreement_version,
+        "turnstile_site_key": settings.turnstile_site_key if settings.turnstile_enabled else "",
         "message": (
             "填写邮箱即可注册学生账号；教师身份需由管理员核验后授予。"
             if enabled
             else "自助注册暂不可用，请联系管理员核验身份并开通账号。"
         ),
     }
+
+
+class EmailCodeRequest(BaseModel):
+    email: str = Field(min_length=1, max_length=255)
+    turnstile_token: str | None = Field(default=None, max_length=4096)
+
+
+def _request_ip(request: Request) -> str:
+    settings = get_settings()
+    if settings.trust_proxy_headers:
+        real_ip = (request.headers.get("x-real-ip") or "").strip()
+        if real_ip:
+            return real_ip
+    return request.client.host if request.client else ""
+
+
+@router.post("/email-code")
+def send_email_code(
+    payload: EmailCodeRequest, request: Request, db: DbSession
+) -> dict[str, Any]:
+    """发送注册邮箱验证码（6 位、默认 10 分钟有效、60 秒冷却、带频率限制）。"""
+    settings = get_settings()
+    if not (settings.local_mode or settings.allow_self_registration):
+        raise HTTPException(status_code=403, detail="暂不开放自助注册。")
+    email_value = reg.validate_email(payload.email)
+    if reg.email_taken(db, email_value):
+        raise HTTPException(status_code=409, detail="该邮箱已注册，请直接登录或找回密码。")
+    try:
+        result = email_service.send_registration_code(
+            db,
+            email=email_value,
+            request_ip=_request_ip(request),
+            turnstile_token=payload.turnstile_token,
+        )
+    except email_service.TurnstileError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except email_service.EmailRateLimited as exc:
+        raise HTTPException(
+            status_code=429, detail=str(exc), headers={"Retry-After": str(exc.retry_after)}
+        ) from exc
+    except email_service.EmailDeliveryError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    response: dict[str, Any] = {
+        "ok": True,
+        "message": f"验证码已发送至 {email_value}，请查收邮箱（含垃圾箱）。",
+        "cooldown_seconds": result["cooldown_seconds"],
+    }
+    # 仅本地开发且未配置 SMTP 时回传，方便本地联调；生产永不返回
+    if result.get("dev_code"):
+        response["dev_code"] = result["dev_code"]
+    return response
 
 
 @router.get("/me", response_model=MeResponse)

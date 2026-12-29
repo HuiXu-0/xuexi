@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 
 from app.core.config import get_settings
+from app.services import email_service
 
 
 def _email(prefix: str = "newuser") -> str:
@@ -50,12 +52,25 @@ def test_production_registration_open_creates_student_and_can_login(client, seed
     monkeypatch.setattr(settings, "campus_user_ids", "")
 
     email = _email("studentnew")
+    captured = {}
+
+    def fake_send(to_email, subject, body, _settings):
+        captured["body"] = body
+
+    monkeypatch.setattr(email_service, "_send_mail", fake_send)
+    monkeypatch.setattr(settings, "smtp_password", "test-smtp-token")
+    monkeypatch.setattr(settings, "mail_from_email", "no-reply@example.org")
+    sent = client.post("/api/auth/email-code", json={"email": email})
+    assert sent.status_code == 200, sent.text
+    code = re.search(r"\b(\d{6})\b", captured["body"]).group(1)
+
     payload = {
         "email": email,
         "display_name": "新注册同学",
         "password": "TestPass1234",
         "agreement": True,
         "agreement_version": settings.agreement_version,
+        "email_code": code,
         # 前端尝试注入角色不应生效
         "role": "admin",
     }

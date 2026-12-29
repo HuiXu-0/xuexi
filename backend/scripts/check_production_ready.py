@@ -112,6 +112,22 @@ def check_settings(settings) -> list[Finding]:
                 "仅限预览/演示部署，真实试点前必须关闭并配置受控名单",
             )
         )
+        if not getattr(settings, "email_delivery_configured", False):
+            findings.append(
+                Finding(
+                    "error",
+                    "SMTP",
+                    "开放邮箱注册但 SMTP 未配置完整：注册验证码无法发送",
+                )
+            )
+        if not getattr(settings, "turnstile_enabled", False):
+            findings.append(
+                Finding(
+                    "warn",
+                    "TURNSTILE",
+                    "开放邮箱注册但未配置 Turnstile 人机验证：发送验证码接口仅靠频率限制防刷",
+                )
+            )
     if not settings.rate_limit_enabled:
         findings.append(
             Finding("error", "RATE_LIMIT_ENABLED", "限流被关闭；生产必须开启")

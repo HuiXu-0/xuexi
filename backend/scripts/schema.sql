@@ -827,6 +827,22 @@ CREATE TABLE IF NOT EXISTS agent_configs (
   PRIMARY KEY (agent_key)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- ── 邮箱验证码（注册 / 其他邮箱验证用途）────────────────────────
+CREATE TABLE IF NOT EXISTS email_verification_codes (
+  id          VARCHAR(64)  NOT NULL,
+  email       VARCHAR(255) NOT NULL,
+  purpose     VARCHAR(32)  NOT NULL DEFAULT 'register',
+  code_hash   VARCHAR(128) NOT NULL,
+  salt        VARCHAR(64)  NOT NULL,
+  expires_at  DATETIME     NOT NULL,
+  consumed_at DATETIME     NULL,
+  attempts    INT          NOT NULL DEFAULT 0,
+  request_ip  VARCHAR(64)  NOT NULL DEFAULT '',
+  created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY ix_email_codes_lookup (email, purpose, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 -- ── Agent 提示词版本（只追加，不覆盖旧版）──────────────────────
 CREATE TABLE IF NOT EXISTS agent_prompt_versions (
   id            VARCHAR(64)  NOT NULL,

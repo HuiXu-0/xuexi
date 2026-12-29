@@ -80,6 +80,29 @@ ALLOW_SEED_ACCOUNTS=true
 
 前端行为：未登录用户访问任何平台页面（含 `/`）都会被路由守卫送到 `/login`，不会直接进入平台界面；登录后按账号真实角色进入对应首页。
 
+## 邮箱验证码注册与 Turnstile
+
+开放自助注册（`ALLOW_SELF_REGISTRATION=true`）时，注册必须先通过「发送验证码 → 填写验证码」，后端用 SMTP 发 6 位验证码。默认对接 **Cloudflare Email Service**：
+
+| 环境变量 | 说明 |
+|---|---|
+| `SMTP_HOST` | 默认 `smtp.mx.cloudflare.net` |
+| `SMTP_PORT` | 默认 `465`（SSL） |
+| `SMTP_USERNAME` | 固定 `api_token` |
+| `SMTP_PASSWORD` | Cloudflare API Token，权限 `Email Sending: Edit`（只写入服务器 `.env`，不入库） |
+| `MAIL_FROM_EMAIL` | 发件地址，须在 Cloudflare Email Sending 中已验证的域名之下（如 `noreply@intellilearnhub.com`） |
+| `MAIL_FROM_NAME` | 发件人显示名，默认「校园学习平台」 |
+| `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile 人机验证（两者都填才启用；前端拿到 Site Key 渲染验证框，发码时后端校验 token） |
+
+操作步骤：Cloudflare 控制台 → 选择 `intellilearnhub.com` → **Email Service → Email Sending** 接入域名（按提示添加 SPF/DKIM 记录）→ 创建带 `Email Sending: Edit` 的 API Token；**Turnstile → Add Widget**，域名填 `campus.intellilearnhub.com`，把 Site Key / Secret Key 填进 `.env` ⇒ 重建 backend：
+
+```bash
+docker compose up -d --build backend
+curl -s https://campus.intellilearnhub.com/api/auth/registration-policy   # 应返回 turnstile_site_key
+```
+
+未配置 SMTP 时发码接口返回 503「邮件服务尚未配置，请联系管理员」，不会回退成跳过验证；本地开发（`APP_ENV=development`）未配 SMTP 时会在日志与响应里给出 `dev_code` 便于联调，生产环境绝不返回。
+
 ## 日常运维
 
 ```bash
