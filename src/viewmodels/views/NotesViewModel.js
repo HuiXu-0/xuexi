@@ -140,8 +140,15 @@ export function useNotesViewModel() {
     return Promise.all([authStore.loggedIn && loadMine(), loadList(), loadSaved()])
   }
   function jumpToSection() {
-    if (!['#saved', '#mine', '#library'].includes(route.hash) || route.query.read) return
-    const section = document.getElementById(route.hash.slice(1))
+    if (!route.hash || route.query.read) return
+    // 旧锚点迁移（计划 §3.1）：#saved → 我的收藏，#mine → 我的作品（个人中心对应分区）；
+    // #library 留在笔记库，迁移后不再由笔记页维护两套收藏/作品列表。
+    if (route.hash === '#saved' || route.hash === '#mine') {
+      router.replace({ path: '/profile', query: { tab: route.hash === '#saved' ? 'saved' : 'works' } })
+      return
+    }
+    if (route.hash !== '#library') return
+    const section = document.getElementById('library')
     section?.focus({ preventScroll: true })
     section?.scrollIntoView({ block: 'start' })
   }

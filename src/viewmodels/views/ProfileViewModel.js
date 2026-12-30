@@ -16,6 +16,8 @@ import { showToast } from '../../composables/useToast.js'
 import { useApiList } from '../../composables/useApiList.js'
 import { feedbackBus } from '../../models/stores/feedbackBus.js'
 import { apiFetch } from '../../models/services/api.js'
+import { useSavedResources } from '../../composables/useSavedResources.js'
+import { readResource } from '../shared/resourceActions.js'
 
 export function useProfileViewModel() {
   const route = useRoute()
@@ -190,11 +192,83 @@ export function useProfileViewModel() {
     }
   }
 
+  /* ── 个人中心分区（计划 §3.1）：我的学习 / 我的收藏 / 我的作品 / 消息与进度 / 账号与隐私 ── */
+  const profileTabs = [
+    { value: 'learning', label: '我的学习' },
+    { value: 'saved', label: '我的收藏' },
+    { value: 'works', label: '我的作品' },
+    { value: 'progress', label: '消息与进度' },
+    { value: 'account', label: '账号与隐私' },
+  ]
+  const validTab = (value) => profileTabs.some((t) => t.value === value)
+  const activeTab = ref(validTab(route.query.tab) ? route.query.tab : 'learning')
+
+  function setTab(tab) {
+    if (!validTab(tab) || tab === activeTab.value) return
+    activeTab.value = tab
+    const query = { ...route.query }
+    if (tab === 'learning') delete query.tab
+    else query.tab = tab
+    router.replace({ path: '/profile', query })
+  }
+  watch(
+    () => route.query.tab,
+    (value) => { activeTab.value = validTab(value) ? value : 'learning' },
+  )
+
+  /** 我的收藏：跨类型收藏列表，取消收藏只移除书签 */
+  const {
+    saved: savedItems,
+    busy: savedBusy,
+    error: savedError,
+    refresh: loadSaved,
+    toggle: toggleSaved,
+  } = useSavedResources()
+
+  /** 我的作品：本人提交的内容与当前状态 */
+  const works = ref([])
+  const worksLoading = ref(false)
+  const worksError = ref('')
+  const workTypeLabels = {
+    platform_note: '学习笔记',
+    external_resource: '资源导航',
+    project_case: '优秀案例',
+    competition: '竞赛',
+    official_notice: '官方通知',
+  }
+  const workStatusLabels = {
+    draft: '草稿', returned: '退回修改', hidden: '已下架', published: '已发布',
+    pending: '审核中', review: '审核中', removed: '已拒绝', archived: '已归档',
+  }
+
+  async function loadWorks() {
+    if (!authStore.loggedIn) {
+      works.value = []
+      return
+    }
+    worksLoading.value = true
+    worksError.value = ''
+    try {
+      const data = await apiFetch('/api/resources?scope=mine&limit=30')
+      works.value = Array.isArray(data?.items) ? data.items : []
+    } catch (err) {
+      worksError.value = err?.message || '作品读取失败'
+    } finally {
+      worksLoading.value = false
+    }
+  }
+
+  function goNotesMine() {
+    router.push({ path: '/notes', hash: '#mine' })
+  }
+
   onMounted(() => {
     refreshProgress()
     loadProfile()
     loadPrivacy()
     loadTeacherConfirmation()
+    loadSaved()
+    loadWorks()
   })
   watch(() => feedbackBus.dataVersion, refreshProgress)
 
@@ -299,6 +373,22 @@ export function useProfileViewModel() {
   }
 
   return {
+    profileTabs,
+    activeTab,
+    setTab,
+    savedItems,
+    savedBusy,
+    savedError,
+    loadSaved,
+    toggleSaved,
+    readResource,
+    works,
+    worksLoading,
+    worksError,
+    workTypeLabels,
+    workStatusLabels,
+    loadWorks,
+    goNotesMine,
     displayName,
     direction,
     bio,

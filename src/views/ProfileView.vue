@@ -2,7 +2,7 @@
 import AppIcon from '../components/AppIcon.vue'
 import { useProfileViewModel } from '../viewmodels/views/ProfileViewModel.js'
 
-const { displayName, direction, bio, profileVersion, profileLoading, profileSaving, profileError, myFeedbacks, feedbackError, myReports, reportError, myAppeals, appealError, myModerationCases, moderationCaseError, refreshProgress, loadProfile, privacy, privacySaving, privacyError, savePrivacy, teacherConfirm, isTeacherRole, tcTeacherNo, tcDepartment, tcNote, tcBusy, tcError, submitTeacherConfirmation, appealCase, feedbackStatusLabels, caseStatusLabels, reportStatusLabels, appealStatusLabels, currentRole, currentRoute, profileTitle, availableRoles, saveProfile, onLogout, profileContentLinks, feedbackLabel, authStore } = useProfileViewModel()
+const { profileTabs, activeTab, setTab, savedItems, savedBusy, savedError, loadSaved, toggleSaved, readResource, works, worksLoading, worksError, workTypeLabels, workStatusLabels, loadWorks, goNotesMine, displayName, direction, bio, profileVersion, profileLoading, profileSaving, profileError, myFeedbacks, feedbackError, myReports, reportError, myAppeals, appealError, myModerationCases, moderationCaseError, refreshProgress, loadProfile, privacy, privacySaving, privacyError, savePrivacy, teacherConfirm, isTeacherRole, tcTeacherNo, tcDepartment, tcNote, tcBusy, tcError, submitTeacherConfirmation, appealCase, feedbackStatusLabels, caseStatusLabels, reportStatusLabels, appealStatusLabels, currentRole, currentRoute, profileTitle, availableRoles, saveProfile, onLogout, profileContentLinks, feedbackLabel, authStore } = useProfileViewModel()
 </script>
 
 <template>
@@ -19,9 +19,23 @@ const { displayName, direction, bio, profileVersion, profileLoading, profileSavi
       </div>
     </div>
 
+    <div class="page-toolbar" role="tablist" aria-label="个人中心分区">
+      <div class="page-toolbar-left">
+        <button
+          v-for="t in profileTabs"
+          :key="t.value"
+          class="page-filter-btn"
+          role="tab"
+          :aria-selected="activeTab === t.value"
+          :class="{ active: activeTab === t.value }"
+          @click="setTab(t.value)"
+        >{{ t.label }}</button>
+      </div>
+    </div>
+
     <div class="page-layout-two">
       <div>
-        <div class="page-panel">
+        <div v-show="activeTab === 'learning'" class="page-panel">
           <div class="stack-row">
             <div class="avatar avatar-lg">{{ currentRole.initial }}</div>
             <div>
@@ -66,7 +80,7 @@ const { displayName, direction, bio, profileVersion, profileLoading, profileSavi
         </div>
 
         <!-- 隐私设置（V1.0 M16）：每个开关都有真实生效点 -->
-        <div class="page-section">
+        <div v-show="activeTab === 'account'" class="page-section">
           <div class="page-section-head">
             <div>
               <h2>隐私设置</h2>
@@ -97,7 +111,7 @@ const { displayName, direction, bio, profileVersion, profileLoading, profileSavi
         </div>
 
         <!-- 教师资格确认（V1.0 M16）：注册一律学生，教师由管理员核验授予 -->
-        <div class="page-section">
+        <div v-show="activeTab === 'account'" class="page-section">
           <div class="page-section-head">
             <div>
               <h2>教师资格确认</h2>
@@ -140,7 +154,7 @@ const { displayName, direction, bio, profileVersion, profileLoading, profileSavi
           </template>
         </div>
 
-        <div class="page-section">
+        <div v-show="activeTab === 'learning'" class="page-section">
           <div class="page-section-head">
             <div>
               <h2>我的内容与活动</h2>
@@ -156,7 +170,52 @@ const { displayName, direction, bio, profileVersion, profileLoading, profileSavi
           </div>
         </div>
 
-        <div class="page-section">
+        <div v-show="activeTab === 'saved'" class="page-section">
+          <div class="page-section-head">
+            <div>
+              <h2>我的收藏</h2>
+              <p>跨类型列出收藏（笔记、资源、案例等）；取消收藏只移除书签，不影响内容本身。</p>
+            </div>
+            <button class="mini-btn" :disabled="savedBusy" @click="loadSaved">刷新收藏</button>
+          </div>
+          <p v-if="savedError" class="auth-case-note mt-12">收藏读取失败：{{ savedError }}</p>
+          <p v-else-if="!savedItems.length" class="auth-case-note mt-12">还没有收藏，阅读时点「收藏」即可在这里找回。</p>
+          <div v-else class="page-list mt-12">
+            <div v-for="item in savedItems" :key="item.resource_id" class="page-list-row">
+              <div class="page-list-content">
+                <strong>{{ item.title }}</strong>
+                <p>{{ item.summary || '暂无摘要' }}</p>
+                <small>{{ workTypeLabels[item.resource_type] || item.resource_type }}</small>
+              </div>
+              <button class="mini-btn" @click="readResource(item.resource_id, $event)">阅读</button>
+              <button class="mini-btn" :disabled="savedBusy" @click="toggleSaved(item.resource_id)">取消收藏</button>
+            </div>
+          </div>
+        </div>
+
+        <div v-show="activeTab === 'works'" class="page-section">
+          <div class="page-section-head">
+            <div>
+              <h2>我的作品</h2>
+              <p>本人提交的内容与当前状态；笔记的工作稿与已发布版本在学习笔记页编辑查看。</p>
+            </div>
+            <button class="mini-btn" :disabled="worksLoading" @click="loadWorks">刷新作品</button>
+          </div>
+          <p v-if="worksError" class="auth-case-note mt-12">作品读取失败：{{ worksError }}</p>
+          <p v-else-if="!worksLoading && !works.length" class="auth-case-note mt-12">还没有提交过内容。</p>
+          <div v-else class="page-list mt-12">
+            <div v-for="w in works" :key="w.resource_id" class="page-list-row">
+              <div class="page-list-content">
+                <strong>{{ w.title }}</strong>
+                <p>{{ w.summary || '暂无摘要' }}</p>
+                <small>{{ workTypeLabels[w.resource_type] || w.resource_type }} · {{ workStatusLabels[w.status] || w.status }}</small>
+              </div>
+              <button v-if="w.resource_type === 'platform_note'" class="mini-btn" @click="goNotesMine">去笔记页编辑</button>
+            </div>
+          </div>
+        </div>
+
+        <div v-show="activeTab === 'progress'" class="page-section">
           <div class="page-section-head">
             <div>
               <h2>我的反馈与申诉</h2>
