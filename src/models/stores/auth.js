@@ -168,7 +168,7 @@ export const currentNav = computed(() => navByRole[authStore.role] || navByRole.
  */
 export function canAccess(routeName) {
   if (!routeName) return true
-  const studentRoutes = ['home', 'forum', 'notes', 'competitions', 'resources', 'cases', 'planner', 'profile']
+  const studentRoutes = ['home', 'forum', 'notes', 'noteCreate', 'noteEdit', 'competitions', 'resources', 'cases', 'planner', 'profile']
   const teacherRoutes = ['teacher', 'teacherGroups', 'teacherReviews', 'teacherAuthorizations', 'teacherTasks', 'teacherContent']
   const adminRoutes = [
     'admin',
@@ -190,6 +190,7 @@ export function canAccess(routeName) {
 
 /** 权限不足时的说明，用于路由守卫与页面内提示 */
 export function denyReason(routeName) {
+  if (routeName === 'noteCreate' || routeName === 'noteEdit') return '编写学习笔记需要登录账号。'
   if (routeName?.startsWith('admin')) return '这是平台管理员端，需要账号具备相应授权才能访问。'
   if (routeName === 'teacherTasks') return '审核任务队列需要被授予内容审核职责后才能查看。'
   if (routeName === 'teacherContent') return '校级首页内容管理仅对获授权的学校内容管理员开放。'

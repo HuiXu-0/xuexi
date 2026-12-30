@@ -3,7 +3,7 @@ import AppIcon from '../components/AppIcon.vue'
 import EmptyState from '../components/EmptyState.vue'
 import { useForumViewModel } from '../viewmodels/views/ForumViewModel.js'
 
-const { localMode, viewMode, mineRelation, mineRelations, groupFilter, groupQuery, postQuery, myGroups, myGroupCounts, myGroupsLoading, myGroupsError, loadMine, groupListError, groupsLoading, loadGroups, postListError, postsLoading, loadPosts, visibleGroups, visiblePosts, activeGroup, activeNoticeId, activeNotices, noticesLoading, noticesError, activeRequests, requestsError, transferTarget, handlingId, isActiveOwner, transferCandidates, changing, pendingStatusLabel, selectGroup, closeGroupSpace, changeMembership, handleRequest, togglePause, transferOwner, resetGroupFilter, openCreatePost, forumGroupFilters, forumRules } = useForumViewModel()
+const { localMode, discussionEnabled, viewMode, mineRelation, mineRelations, groupFilter, groupQuery, postQuery, myGroups, myGroupCounts, myGroupsLoading, myGroupsError, loadMine, groupListError, groupsLoading, loadGroups, postListError, postsLoading, loadPosts, visibleGroups, visiblePosts, activeGroup, activeNoticeId, activeNotices, noticesLoading, noticesError, activeRequests, requestsError, transferTarget, handlingId, isActiveOwner, transferCandidates, changing, pendingStatusLabel, selectGroup, closeGroupSpace, changeMembership, handleRequest, togglePause, transferOwner, resetGroupFilter, openCreatePost, activePost, postDetailLoading, postDetailError, replyBody, replying, resolving, openPost, closePost, submitReply, toggleResolved, forumGroupFilters, forumRules } = useForumViewModel()
 </script>
 
 <template>
@@ -299,6 +299,56 @@ const { localMode, viewMode, mineRelation, mineRelations, groupFilter, groupQuer
         </button>
       </div>
 
+      <div v-if="postDetailLoading" role="status">正在读取讨论…</div>
+      <p v-if="postDetailError" class="page-callout" role="alert">{{ postDetailError }} <button class="mini-btn" @click="closePost">返回讨论列表</button></p>
+      <div v-if="activePost" class="page-panel mb-18" aria-live="polite">
+        <div class="page-section-head">
+          <div>
+            <h2>{{ activePost.title }}</h2>
+            <p>
+              {{ activePost.author_name || '作者未公开' }} · {{ activePost.group_name || '站内讨论' }} ·
+              {{ (activePost.created_at || '').slice(0, 10) }} · 版本 v{{ activePost.version || 1 }}
+            </p>
+          </div>
+          <div class="page-actions">
+            <span v-if="activePost.resolved" class="page-badge green">已解决</span>
+            <button class="mini-btn" type="button" @click="closePost">关闭讨论</button>
+          </div>
+        </div>
+        <p class="forum-post-body">{{ activePost.body }}</p>
+        <div class="page-actions">
+          <button
+            v-if="activePost.can_resolve && discussionEnabled"
+            class="outline-btn"
+            type="button"
+            :disabled="resolving"
+            @click="toggleResolved"
+          >
+            {{ activePost.resolved ? '还原为未解决' : '标记为已解决' }}
+          </button>
+        </div>
+
+        <h3 class="mt-12">回复（{{ (activePost.replies || []).length }}）</h3>
+        <p v-if="!(activePost.replies || []).length" class="text-soft-12">还没有回复。</p>
+        <div v-for="r in activePost.replies || []" :key="r.post_id" class="page-list-row">
+          <div class="page-list-content">
+            <strong>{{ r.author_name || '作者未公开' }}</strong>
+            <p>{{ r.body }}</p>
+            <small>{{ (r.created_at || '').slice(0, 16).replace('T', ' ') }}</small>
+          </div>
+        </div>
+        <template v-if="discussionEnabled">
+          <div class="form-row mt-12">
+            <label for="forumReplyBody">回复这条讨论</label>
+            <textarea id="forumReplyBody" v-model="replyBody" rows="3" maxlength="20000" placeholder="写下你的回复…" />
+          </div>
+          <button class="solid-btn" type="button" :disabled="replying" @click="submitReply">
+            {{ replying ? '发送中…' : '发布回复' }}
+          </button>
+        </template>
+        <p v-else class="text-soft-12 mt-12">回复与解决标记在试点审核流程验收前保持关闭；你仍可阅读已发布的讨论。</p>
+      </div>
+
       <div class="page-layout-two">
         <div class="page-list">
           <input
@@ -312,8 +362,9 @@ const { localMode, viewMode, mineRelation, mineRelations, groupFilter, groupQuer
             <div class="page-list-content">
               <strong>{{ p.title }}</strong>
               <p>{{ p.desc }}</p>
-              <small>{{ p.group }} · {{ p.kind }} · 状态：{{ p.status }}</small>
+              <small>{{ p.group }} · {{ p.kind }} · 状态：{{ p.status }} · {{ p.author }}</small>
             </div>
+            <button class="mini-btn" type="button" @click="openPost(p)">查看讨论</button>
             <span class="page-badge" :class="p.statusClass">{{ p.status }}</span>
           </div>
           <EmptyState

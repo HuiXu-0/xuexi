@@ -32,5 +32,11 @@ def get_features() -> dict[str, Any]:
         "join_policy_invite": bool(local),
         "join_policy_course": bool(local),
         "admin_ops": bool(local),
+        # 批次 5 分项开关：独立关闭即可回退，不影响基础阅读
+        "long_form_editor": bool(s.feature_long_form_editor),
+        "reading_history": bool(s.feature_reading_history),
+        "planner_generation": bool(s.feature_planner_generation),
+        "forum_discussion": bool(s.feature_forum_discussion),
+        "related_recommendations": bool(s.feature_related_recommendations),
         "agreement_version": s.agreement_version,
     }

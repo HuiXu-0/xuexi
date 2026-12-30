@@ -52,3 +52,33 @@ export function clearNoteDraft(userId, resourceId) {
     localStorage.removeItem(noteKey(userId, resourceId))
   } catch (_) {}
 }
+
+/* ── 长文编辑页草稿（批次 5）：按账号 + 资源隔离，换账号看不到旧稿 ── */
+const EDITOR_PREFIX = 'campus-note-editor-draft:'
+
+function editorKey(userId, resourceKey) {
+  return `${EDITOR_PREFIX}${userId || 'anon'}:${resourceKey || 'new'}`
+}
+
+export function readEditorDraft(userId, resourceKey) {
+  if (!userId || typeof localStorage === 'undefined') return null
+  try {
+    return safeParse(localStorage.getItem(editorKey(userId, resourceKey)) || '')
+  } catch (_) {
+    return null
+  }
+}
+
+export function writeEditorDraft(userId, resourceKey, draft) {
+  if (!userId || typeof localStorage === 'undefined') return
+  try {
+    localStorage.setItem(editorKey(userId, resourceKey), JSON.stringify({ ...draft, savedAt: Date.now() }))
+  } catch (_) {}
+}
+
+export function clearEditorDraft(userId, resourceKey) {
+  if (!userId || typeof localStorage === 'undefined') return
+  try {
+    localStorage.removeItem(editorKey(userId, resourceKey))
+  } catch (_) {}
+}

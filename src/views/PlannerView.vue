@@ -3,7 +3,7 @@ import AppIcon from '../components/AppIcon.vue'
 import AgentSlot from '../components/AgentSlot.vue'
 import { usePlannerViewModel } from '../viewmodels/views/PlannerViewModel.js'
 
-const { goal, level, hours, duration, difficulty, skills, selectedSkillIds, savedPlans, activePlan, skillNames, loading, confirming, updatingTaskId, output, taskStatusMeta, toggleSkill, loadError, readingPlans, loadPlannerData, generate, confirmDraft, changeTaskStatus, openResourceRef, reset, plannerLevels, plannerHours, plannerDurations, plannerPrinciples } = usePlannerViewModel()
+const { goal, level, hours, duration, difficulty, materialRefs, removeMaterialRef, skills, selectedSkillIds, savedPlans, activePlan, skillNames, loading, confirming, updatingTaskId, output, taskStatusMeta, toggleSkill, loadError, readingPlans, loadPlannerData, generate, confirmDraft, changeTaskStatus, openResourceRef, reset, plannerLevels, plannerHours, plannerDurations, plannerPrinciples } = usePlannerViewModel()
 </script>
 
 <template>
@@ -76,6 +76,15 @@ const { goal, level, hours, duration, difficulty, skills, selectedSkillIds, save
               <option v-for="d in plannerDurations" :key="d.value" :value="d.value">{{ d.label }}</option>
             </select>
           </div>
+          <div v-if="materialRefs.length" class="form-row">
+            <label>从已有资料带入的材料</label>
+            <div class="page-actions">
+              <span v-for="rid in materialRefs" :key="rid" class="admin-item-chip">
+                {{ rid }}
+                <button type="button" class="text-link" aria-label="移除该材料" @click="removeMaterialRef(rid)">移除</button>
+              </span>
+            </div>
+          </div>
           <div class="form-row">
             <label for="planDifficulty">当前困难（可选）</label>
             <textarea
@@ -118,10 +127,33 @@ const { goal, level, hours, duration, difficulty, skills, selectedSkillIds, save
     <div v-if="output" id="planOutput" class="plan-output" aria-live="polite">
       <div class="page-section-head">
         <div>
-          <h2>待确认的学习计划草案</h2>
-          <p>目标：{{ output.goal }} · 周期：{{ output.duration }} 周 · 每周约 {{ output.hours }} 小时</p>
+          <h2>待确认的学习计划草案（试算）</h2>
+          <p>
+            目标：{{ output.goal }} · 周期：{{ output.duration }} 周 · 每周约 {{ output.hours }} 小时
+            <template v-if="output.budget">
+              · 周预算 {{ output.budget.budget_minutes }} 分钟 / 草案预计 {{ output.budget.planned_minutes }} 分钟
+            </template>
+          </p>
         </div>
         <span class="page-badge green">{{ output.generatedBy === 'llm' ? '模型规划 + 服务端校验' : '知识本体规则规划' }}</span>
+      </div>
+
+      <div v-if="output.needsSkillSelection" class="page-callout" role="alert">
+        <AppIcon name="i-info" />
+        <div>未匹配到明确的学习方向，请先在上方「目标能力项」里选择要学习的能力，再重新生成草案。</div>
+      </div>
+      <div v-if="output.budget?.over_budget" class="page-callout" role="alert">
+        <AppIcon name="i-info" />
+        <div>
+          草案预计 {{ output.budget.planned_minutes }} 分钟，超过 {{ output.duration }} 周 × 每周 {{ output.hours }} 小时的预算
+          {{ output.budget.budget_minutes }} 分钟。请缩短内容、减少每周时间，或延长周数后重新试算。
+        </div>
+      </div>
+      <div v-if="output.validationErrors?.length" class="page-callout" role="alert">
+        <AppIcon name="i-info" />
+        <div>
+          <div v-for="(e, i) in output.validationErrors" :key="i">{{ e }}</div>
+        </div>
       </div>
 
       <div v-if="output.warnings?.length" class="page-callout">
@@ -156,7 +188,7 @@ const { goal, level, hours, duration, difficulty, skills, selectedSkillIds, save
                 class="mini-btn"
                 @click="openResourceRef(rid, $event)"
               >
-                查看关联资源 ({{ rid }})
+                {{ output.draft?.resource_titles?.[rid] || '查看关联资源' }}
               </button>
             </div>
           </div>
@@ -173,7 +205,7 @@ const { goal, level, hours, duration, difficulty, skills, selectedSkillIds, save
 
       <div class="page-actions mt-14">
         <button
-          v-if="output.source === 'remote' && !output.validationErrors?.length"
+          v-if="output.source === 'remote' && !output.validationErrors?.length && !output.needsSkillSelection"
           class="solid-btn"
           type="button"
           :disabled="confirming"
@@ -240,7 +272,7 @@ const { goal, level, hours, duration, difficulty, skills, selectedSkillIds, save
                     :disabled="!!updatingTaskId"
                     @click="changeTaskStatus(t, 'in_progress')"
                   >
-                    开始任务
+                    {{ t.status === 'blocked' ? '恢复进行中' : '开始任务' }}
                   </button>
                   <button
                     v-if="t.status === 'in_progress'"
@@ -252,7 +284,16 @@ const { goal, level, hours, duration, difficulty, skills, selectedSkillIds, save
                     标记已完成
                   </button>
                   <button
-                    v-if="t.status === 'pending'"
+                    v-if="t.status === 'in_progress'"
+                    class="mini-btn"
+                    type="button"
+                    :disabled="!!updatingTaskId"
+                    @click="changeTaskStatus(t, 'blocked')"
+                  >
+                    标记受阻
+                  </button>
+                  <button
+                    v-if="t.status === 'pending' || t.status === 'in_progress' || t.status === 'blocked'"
                     class="mini-btn"
                     type="button"
                     :disabled="!!updatingTaskId"
@@ -261,13 +302,22 @@ const { goal, level, hours, duration, difficulty, skills, selectedSkillIds, save
                     暂跳过
                   </button>
                   <button
-                    v-for="rid in t.resource_ids || []"
-                    :key="rid"
+                    v-if="t.status === 'skipped'"
+                    class="mini-btn"
+                    type="button"
+                    :disabled="!!updatingTaskId"
+                    @click="changeTaskStatus(t, 'pending')"
+                  >
+                    还原为未开始
+                  </button>
+                  <button
+                    v-for="item in t.resource_items || (t.resource_ids || []).map((rid) => ({ resource_id: rid, title: '查看关联资源' }))"
+                    :key="item.resource_id"
                     type="button"
                     class="mini-btn"
-                    @click="openResourceRef(rid, $event)"
+                    @click="openResourceRef(item.resource_id, $event)"
                   >
-                    关联资源 ({{ rid }})
+                    {{ item.title }}
                   </button>
                 </div>
               </div>

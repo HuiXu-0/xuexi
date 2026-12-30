@@ -1,3 +1,5 @@
+import { categoryFilters, categoryOptions } from "./categories.js"
+
 /**
  * 子页内容数据（学习论坛 / 学习笔记 / 竞赛资源 / 资源导航 / 优秀案例 / 教师工作台 / 管理员控制台）。
  */
@@ -107,12 +109,7 @@ export const forumPostsSeed = [
 ]
 
 /* ---------- 学习笔记 ---------- */
-export const noteFilters = [
-  { value: 'all', label: '全部笔记' },
-  { value: 'programming', label: '编程基础' },
-  { value: 'hardware', label: '硬件与嵌入式' },
-  { value: 'practice', label: '项目复盘' },
-]
+export const noteFilters = categoryFilters('note', '全部笔记')
 
 export const notes = [
   {
@@ -154,17 +151,31 @@ export const notes = [
 ]
 
 /* ---------- 竞赛资源 ---------- */
-export const competitionFilters = [
-  { value: 'all', label: '全部方向' },
-  { value: 'ai', label: '人工智能' },
-  { value: 'hardware', label: '智能硬件' },
-  { value: 'programming', label: '程序设计' },
+export const competitionFilters = categoryFilters('competition', '全部方向')
+
+/* 三类属性分开：往届属性 / 报名阶段 / 日期可信度（可同时成立，不再统一映射为「待核实」） */
+export const competitionStatusOptions = [
+  { value: 'all', label: '全部往届属性' },
+  { value: 'current', label: '当届' },
+  { value: 'past', label: '往届参考' },
+  { value: 'unknown', label: '待确认' },
 ]
 
-export const competitionStatusOptions = [
-  { value: 'all', label: '全部信息状态' },
-  { value: 'verify', label: '信息待核实' },
-  { value: 'history', label: '往届参考' },
+export const competitionStageOptions = [
+  { value: 'all', label: '全部报名阶段' },
+  { value: 'not_started', label: '未开始' },
+  { value: 'open', label: '报名中' },
+  { value: 'closed', label: '已截止' },
+  { value: 'ended', label: '已结束' },
+  { value: 'unknown', label: '待核实' },
+]
+
+export const competitionCertaintyOptions = [
+  { value: 'all', label: '全部日期可信度' },
+  { value: 'official_confirmed', label: '官方已确认' },
+  { value: 'estimated_from_previous_year', label: '按往届估计' },
+  { value: 'user_submitted_unverified', label: '用户提交 · 待核实' },
+  { value: 'unknown', label: '待核实' },
 ]
 
 export const competitionYearOptions = [
@@ -234,13 +245,7 @@ export const competitionChecklist = [
 ]
 
 /* ---------- 资源导航 ---------- */
-export const resourceFilters = [
-  { value: 'all', label: '全部方向' },
-  { value: 'programming', label: '编程基础' },
-  { value: 'ai', label: '人工智能' },
-  { value: 'hardware', label: '嵌入式与硬件' },
-  { value: 'math', label: '数学基础' },
-]
+export const resourceFilters = categoryFilters('resource', '全部方向')
 
 export const resources = [
   {

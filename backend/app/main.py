@@ -30,6 +30,7 @@ from app.api.v1 import (
     llm_providers,
     moderation,
     notifications,
+    reading_history,
     resources,
     reports,
     teacher_views,
@@ -75,6 +76,19 @@ async def lifespan(app: FastAPI):
             backfilled = backfill_published_pointers(db)
             if backfilled:
                 logger.info("已为 %s 篇已发布笔记建立版本指向", backfilled)
+            # 旧竞赛数据迁移：原先「往届参考」只写在日期可信度里，
+            # 补齐独立的往届属性与报名阶段（幂等；已有明确值的行不覆盖）。
+            from sqlalchemy import text as _sql_text
+
+            db.execute(
+                _sql_text(
+                    "UPDATE resource_competitions SET edition_status = 'past', "
+                    "registration_stage = 'ended' "
+                    "WHERE date_certainty = 'estimated_from_previous_year' "
+                    "AND edition_status = 'unknown'"
+                )
+            )
+            db.commit()
         finally:
             db.close()
     except Exception as exc:  # noqa: BLE001
@@ -221,6 +235,7 @@ app.include_router(forum_actions.router)
 app.include_router(case_authorizations.router)
 app.include_router(feedback.router)
 app.include_router(notifications.router)
+app.include_router(reading_history.router)
 app.include_router(account_ops.router)
 app.include_router(account_ops.admin_router)
 app.include_router(search.router)

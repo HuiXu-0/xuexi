@@ -379,7 +379,7 @@
     .welcome-footer { width: calc(100% - 30px); flex-direction: column; align-items: flex-start; gap: 13px; padding-bottom: calc(18px + env(safe-area-inset-bottom)); }
     .welcome-footer-links { flex-wrap: wrap; gap: 13px; }
     .login-screen { width: calc(100% - 30px); min-height: unset; grid-template-columns: minmax(0, 1fr); gap: 18px; padding: 22px 0 calc(28px + env(safe-area-inset-bottom)); background-image: radial-gradient(ellipse 80% 40% at 80% 0%, color-mix(in srgb, var(--green) 7%, transparent), transparent 70%); }
-    .auth-card { order: 1; max-width: none; justify-self: stretch; padding: 20px 16px; border-radius: var(--radius-lg); }
+    .auth-card { order: 1; width: 100%; max-width: 440px; justify-self: center; padding: 20px 16px; border-radius: var(--radius-lg); }
     .login-intro { order: 2; max-width: none; min-height: 0; }
     .login-intro .welcome-kicker { display: none; }
     .login-intro h1 { margin: 0 0 6px; font-size: 28px; }

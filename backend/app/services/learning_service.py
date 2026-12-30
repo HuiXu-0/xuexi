@@ -642,15 +642,25 @@ def validate_plan(
         elif not can_view_resource(ctx, resource):
             problems.append(f"任务引用了当前用户无权访问的资源：{rid}")
 
-    # 预计总时间不能明显超过约束
+    # 预计总时间不能超过预算：有明确周数时按「周数 × 每周分钟」严格校验；
+    # 旧目标没有周数时沿用按阶段数的宽松估算（兼容历史数据）。
     weekly = goal.weekly_available_minutes
     if weekly:
         total = sum(t.get("estimated_minutes") or 0 for t in all_tasks)
-        weeks = max(1, len(stages))
-        if total > weekly * weeks * 1.3:
-            problems.append(
-                f"预计总时长 {total} 分钟明显超过 {weeks} 周 × 每周 {weekly} 分钟的约束。"
-            )
+        explicit_weeks = getattr(goal, "duration_weeks", None)
+        if explicit_weeks:
+            budget = weekly * explicit_weeks
+            if total > budget:
+                problems.append(
+                    f"计划预计总时长 {total} 分钟超过预算 {budget} 分钟"
+                    f"（{explicit_weeks} 周 × 每周 {weekly} 分钟），请缩小目标或延长周数。"
+                )
+        else:
+            weeks = max(1, len(stages))
+            if total > weekly * weeks * 1.3:
+                problems.append(
+                    f"预计总时长 {total} 分钟明显超过 {weeks} 周 × 每周 {weekly} 分钟的约束。"
+                )
 
     # 不允许把未知能力标记为已掌握
     caps = capability_map(db, ctx.user_id or "")
@@ -684,6 +694,7 @@ def persist_plan(
     draft: dict[str, Any],
     trace_id: str | None = None,
     lock_version: int = 1,
+    commit: bool = True,
 ) -> LearningPlan:
     """确认并保存计划（用户确认后才落库 —— 设计书 §6.9 的 present_plan_for_confirmation）。
 
@@ -801,8 +812,11 @@ def persist_plan(
                     LearningTaskSkill(id=str(uuid.uuid4()), task_id=task.id, skill_id=sid)
                 )
 
-    db.commit()
-    db.refresh(plan)
+    if commit:
+        db.commit()
+        db.refresh(plan)
+    else:
+        db.flush()
     return plan
 
 

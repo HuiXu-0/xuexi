@@ -120,6 +120,29 @@ from app.services.auth_service import hash_password  # noqa: E402
 from app.core.permissions import PERMISSIONS, ROLE_PERMISSIONS, ROLES
 
 # 一次运行内的资源去重集合：(resource_type, title)
+def _edition_status(status: str | None, label: str | None = None) -> str:
+    """往届属性与日期可信度分开：往届参考同时可以是官方已确认。"""
+    text = f"{status or ''} {label or ''}"
+    if status == "history" or "往届" in text:
+        return "past"
+    if status == "current" or "当届" in text or "本届" in text:
+        return "current"
+    return "unknown"
+
+
+def _registration_stage(status: str | None, label: str | None = None) -> str:
+    text = f"{status or ''} {label or ''}"
+    if status == "history" or "往届" in text:
+        return "ended"
+    if "报名中" in text:
+        return "open"
+    if "未开始" in text:
+        return "not_started"
+    if "截止" in text or "结束" in text:
+        return "closed"
+    return "unknown"
+
+
 def _date_certainty(status: str | None, label: str | None = None) -> str:
     """从演示数据的 status 推断日期确定性。
 
@@ -343,10 +366,18 @@ def seed_content(db) -> None:
             tag_ids[(group_key, name)] = tid
     db.flush()
 
-    # ── 分类 ──
+    # ── 分类（与前端 src/models/data/categories.js、后端 DEFAULT_CATEGORY_CODES 同源）──
     cat_ids: dict[str, str] = {}
-    for name in ["学习笔记", "外部资源", "优秀案例", "竞赛", "官方通知", "论坛讨论"]:
-        cid = f"cat_{uuid.uuid4().hex[:8]}"
+    for cid, name in [
+        ("programming", "编程基础"),
+        ("ai", "人工智能"),
+        ("hardware", "硬件与嵌入式"),
+        ("practice", "项目复盘"),
+        ("math", "数学基础"),
+        ("software", "软件项目"),
+        ("competition", "竞赛资源"),
+        ("other", "其他"),
+    ]:
         db.add(Category(id=cid, name=name, kind="resource", status="active"))
         cat_ids[name] = cid
     db.flush()
@@ -430,6 +461,8 @@ def seed_content(db) -> None:
                     registration_start=extra.get("registration_start"),
                     registration_end=extra.get("registration_end"),
                     date_certainty=extra.get("date_certainty", "unknown"),
+                    edition_status=extra.get("edition_status", "unknown"),
+                    registration_stage=extra.get("registration_stage", "unknown"),
                     categories=extra.get("categories"),
                 )
             )
@@ -545,6 +578,8 @@ def seed_content(db) -> None:
             extra={
                 "organizer": comp.get("sourceNote"),
                 "date_certainty": _date_certainty(comp.get("status"), comp.get("statusLabel")),
+                "edition_status": _edition_status(comp.get("status"), comp.get("statusLabel")),
+                "registration_stage": _registration_stage(comp.get("status"), comp.get("statusLabel")),
                 "categories": comp.get("category"),
             },
         )
@@ -564,6 +599,8 @@ def seed_content(db) -> None:
             extra={
                 # 演示数据里没有主办方字段 —— 留空，别拿 sourceNote 冒充
                 "date_certainty": _date_certainty(comp.get("status"), comp.get("statusLabel")),
+                "edition_status": _edition_status(comp.get("status"), comp.get("statusLabel")),
+                "registration_stage": _registration_stage(comp.get("status"), comp.get("statusLabel")),
                 "categories": comp.get("category"),
             },
         )

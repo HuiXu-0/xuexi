@@ -50,7 +50,11 @@ def require_visible_resource(
 
 
 def build_resource_card(
-    db: Session, ctx: UserContext, resource: Resource
+    db: Session,
+    ctx: UserContext,
+    resource: Resource,
+    *,
+    author_names: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """组装展示卡片。
 
@@ -58,6 +62,16 @@ def build_resource_card(
     相关标签、作者/来源、更新时间或有效状态，以及可访问的详情入口」。
     """
     tags = [rt.tag.name for rt in resource.tags if rt.tag]
+    author_name = None
+    if author_names is not None:
+        author_name = author_names.get(resource.author_id or "", "作者未公开")
+    elif resource.author_id:
+        from app.models.users import User
+
+        author = db.get(User, resource.author_id)
+        author_name = (author.display_name if author and author.display_name else None) or "作者未公开"
+    else:
+        author_name = "作者未公开"
     card: dict[str, Any] = {
         "resource_id": resource.id,
         "resource_type": resource.resource_type,
@@ -69,6 +83,7 @@ def build_resource_card(
         "cover_url": resource.cover_url,
         "tags": tags,
         "author_id": resource.author_id,
+        "author_name": author_name,
         "source_type": resource.source_type,
         "source_note": resource.source_note,
         "visibility": resource.visibility,
@@ -110,6 +125,10 @@ def build_resource_card(
         )
         # 日期确定性必须带上 —— 不能把预计日期当作官方日期（设计书 §0.3）
         card["date_certainty"] = resource.competition.date_certainty
+        # 往届属性与报名阶段独立于日期可信度（批次 4）：允许「往届参考 + 官方确认」并存
+        card["edition_status"] = resource.competition.edition_status or "unknown"
+        card["registration_stage"] = resource.competition.registration_stage or "unknown"
+        card["categories"] = resource.competition.categories
     if resource.project_case is not None:
         card["authorization_state"] = resource.project_case.authorization_state
     if resource.notice is not None:
@@ -121,6 +140,9 @@ def build_resource_card(
         )
     if resource.note is not None:
         card["body"] = resource.note.body
+        card["content_format"] = resource.note.content_format or "plain"
+    else:
+        card["content_format"] = "plain"
 
     return card
 
@@ -128,7 +150,69 @@ def build_resource_card(
 def build_cards(
     db: Session, ctx: UserContext, resources: list[Resource]
 ) -> list[dict[str, Any]]:
-    return [build_resource_card(db, ctx, r) for r in resources]
+    """批量组装卡片：作者显示名一次查询取齐，避免每条结果单独查用户表。"""
+    ids = {r.author_id for r in resources if r.author_id}
+    names: dict[str, str] = {}
+    if ids:
+        from app.models.users import User
+
+        for uid, display_name in db.execute(
+            select(User.id, User.display_name).where(User.id.in_(ids))
+        ).all():
+            names[uid] = display_name or "作者未公开"
+    return [build_resource_card(db, ctx, r, author_names=names) for r in resources]
+
+
+def related_resources(
+    db: Session, ctx: UserContext, resource: Resource, limit: int = 4
+) -> list[dict[str, Any]]:
+    """相关推荐（批次 4 · 计划 §4.4）。
+
+    只在**当前用户可见且已发布**的条目里找；排除自身与重复项。
+    关联依据是同一分类或共同标签，仅提供导航，不改变被关联对象的可见性。
+    """
+    from app.models.resources import ResourceTag, Tag
+    from app.services.permission_service import published_status_filter, visible_resource_filter
+
+    my_tags = {rt.tag.name for rt in resource.tags if rt.tag}
+    query = select(Resource).where(Resource.id != resource.id, published_status_filter())
+    vis = visible_resource_filter(ctx)
+    if vis is not None:
+        query = query.where(vis)
+
+    candidates: list[Resource] = []
+    if my_tags:
+        tag_ids = [t.id for t in db.execute(select(Tag).where(Tag.name.in_(my_tags))).scalars().all()]
+        if tag_ids:
+            linked_ids = select(ResourceTag.resource_id).where(ResourceTag.tag_id.in_(tag_ids))
+            candidates = list(
+                db.execute(query.where(Resource.id.in_(linked_ids)).limit(limit * 4)).scalars().all()
+            )
+    seen = {c.id for c in candidates}
+    if len(candidates) < limit and resource.category_id:
+        extra = db.execute(
+            query.where(Resource.category_id == resource.category_id).limit(limit * 4)
+        ).scalars().all()
+        for row in extra:
+            if row.id not in seen:
+                candidates.append(row)
+                seen.add(row.id)
+    if not candidates:
+        return []
+
+    def score(row: Resource) -> tuple[int, int, str]:
+        shared = len(my_tags & {rt.tag.name for rt in row.tags if rt.tag})
+        same_cat = 1 if resource.category_id and row.category_id == resource.category_id else 0
+        return (-shared, -same_cat, row.id)
+
+    picked = sorted(candidates, key=score)[:limit]
+    cards = build_cards(db, ctx, picked)
+    for card in cards:
+        shared = sorted(my_tags & set(card.get("tags") or []))
+        card["related_reason"] = (
+            "共同标签：" + "、".join(shared) if shared else "同一分类"
+        )
+    return cards
 
 
 def list_resources(
@@ -143,6 +227,9 @@ def list_resources(
     q: str | None = None,
     category: str | None = None,
     sort: str = "updated",
+    edition: str | None = None,
+    stage: str | None = None,
+    certainty: str | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
     """列出资源。权限过滤在查询阶段完成。
 
@@ -193,6 +280,18 @@ def list_resources(
         query = query.join(ResourceTag).join(Tag).where(Tag.name == tag)
     if category and category != "all":
         query = query.where(Resource.category_id == category)
+    if (edition and edition != "all") or (stage and stage != "all") or (
+        certainty and certainty != "all"
+    ):
+        query = query.join(
+            ResourceCompetition, ResourceCompetition.resource_id == Resource.id
+        )
+        if edition and edition != "all":
+            query = query.where(ResourceCompetition.edition_status == edition)
+        if stage and stage != "all":
+            query = query.where(ResourceCompetition.registration_stage == stage)
+        if certainty and certainty != "all":
+            query = query.where(ResourceCompetition.date_certainty == certainty)
 
     # 关键词：站内笔记查标题/标签/摘要/正文；外链只查已有描述与来源。
     term = (q or "").strip()[:100]

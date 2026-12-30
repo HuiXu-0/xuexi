@@ -14,6 +14,8 @@
  * 而不是展示一个空格子。
  */
 
+import { categoryLabel, categoryLabels } from '../data/categories.js'
+
 const VISIBILITY_LABELS = {
   private: '仅自己可见',
   campus: '校内可见',
@@ -31,10 +33,26 @@ const LICENSE_LABELS = {
 
 export const DATE_CERTAINTY_LABELS = {
   official_confirmed: '官方已确认',
-  estimated_from_previous_year: '往届参考',
+  estimated_from_previous_year: '按往届估计',
   user_submitted_unverified: '用户提交 · 待核实',
   unknown: '待核实',
 }
+
+export const EDITION_LABELS = {
+  current: '当届',
+  past: '往届参考',
+  unknown: '待确认',
+}
+
+export const REGISTRATION_STAGE_LABELS = {
+  not_started: '未开始',
+  open: '报名中',
+  closed: '已截止',
+  ended: '已结束',
+  unknown: '待核实',
+}
+
+const EDITION_CLASS = { current: 'green', past: 'blue', unknown: 'amber' }
 
 const AUTHORIZATION_LABELS = {
   pending: '待作者确认',
@@ -43,14 +61,7 @@ const AUTHORIZATION_LABELS = {
   rejected: '未获授权',
 }
 
-const CATEGORY_LABELS = {
-  programming: '编程基础',
-  ai: '人工智能',
-  hardware: '嵌入式与硬件',
-  math: '数学基础',
-  competition: '竞赛资源',
-  other: '其他',
-}
+const CATEGORY_LABELS = categoryLabels
 
 const STATUS_CLASS = {
   official_confirmed: 'green',
@@ -72,7 +83,7 @@ export function mapResourceCard(card, kind = 'resource') {
   const title = card?.title || '未命名条目'
   const desc = card?.summary || '尚未填写简介。'
   const tags = Array.isArray(card?.tags) ? card.tags : []
-  const author = card?.author_id || '待补充'
+  const author = card?.author_name || card?.author_id || '作者未公开'
   const source = card?.source_note || '待补充'
   const category = card?.category_id || 'other'
   const updated = (card?.updated_at || '').slice(0, 10) || '待核实'
@@ -120,15 +131,26 @@ export function mapResourceCard(card, kind = 'resource') {
 
   if (kind === 'competition') {
     const certainty = card?.date_certainty || 'unknown'
+    const edition = card?.edition_status || 'unknown'
+    const stage = card?.registration_stage || 'unknown'
     return {
       ...base,
       icon: 'i-calendar',
       category: category === 'other' ? 'all' : category,
-      status: certainty === 'official_confirmed' ? 'official' : 'verify',
-      statusLabel: DATE_CERTAINTY_LABELS[certainty] || '待核实',
-      statusClass: STATUS_CLASS[certainty] || 'amber',
+      // 往届属性、报名阶段、日期可信度三者分开（允许「往届参考 + 官方已确认」并存）
+      edition,
+      editionLabel: EDITION_LABELS[edition] || '待确认',
+      registrationStage: stage,
+      registrationStageLabel: REGISTRATION_STAGE_LABELS[stage] || '待核实',
+      certainty,
+      certaintyLabel: DATE_CERTAINTY_LABELS[certainty] || '待核实',
+      status: edition,
+      statusLabel: EDITION_LABELS[edition] || '待确认',
+      statusClass: EDITION_CLASS[edition] || 'amber',
       meta: [
         `主办方：${card?.organizer || '待录入'}`,
+        `报名阶段：${REGISTRATION_STAGE_LABELS[stage] || '待核实'}`,
+        `日期可信度：${DATE_CERTAINTY_LABELS[certainty] || '待核实'}`,
         `报名：${(card?.registration_start || '待核实')} — ${card?.registration_end || '待核实'}`,
         `最近更新：${updated}`,
       ].join(' · '),
@@ -164,19 +186,23 @@ const POST_KIND_LABELS = {
 
 export function mapForumPost(post) {
   const kind = post?.kind || 'discussion'
+  const resolved = !!post?.resolved
   return {
     id: post?.post_id || `unknown-${post?.title || ''}`,
     postId: post?.post_id || '',
+    parentPostId: post?.parent_post_id || '',
     icon: 'i-message',
     title: post?.title || '未命名帖子',
     desc: post?.body || '（无正文）',
-    group: post?.group_id || '学习小组',
+    group: post?.group_name || post?.group_id || '站内讨论',
     kind: POST_KIND_LABELS[kind] || '普通讨论',
-    status: '已发布',
-    statusClass: 'green',
-    author: post?.author_id || '待补充',
+    resolved,
+    status: resolved ? '已解决' : '已发布',
+    statusClass: resolved ? 'green' : 'blue',
+    author: post?.author_name || post?.author_id || '作者未公开',
     created: (post?.created_at || '').slice(0, 10) || '待核实',
-    keywords: `${post?.title || ''} ${post?.body || ''}`,
+    version: post?.version || 1,
+    keywords: `${post?.title || ''} ${post?.body || ''} ${post?.group_name || ''}`,
   }
 }
 

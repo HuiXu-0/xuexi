@@ -1,4 +1,5 @@
 import { usageLicenses } from './dict.js'
+import { categoryOptions } from './categories.js'
 
 /**
  * 各类「创建 / 提交」表单的字段定义，由 ModalHost 动态渲染。
@@ -51,7 +52,7 @@ export const createSchemas = {
     fields: [
       { name: 'title', label: '笔记标题', placeholder: '例如：数据结构复习总结', required: true },
       { name: 'content', label: '笔记正文/简介', type: 'textarea', placeholder: '整理关键知识、实验记录、实践步骤或复盘经验…', required: true },
-      { name: 'category', label: '主要分类', type: 'select', options: [['programming', '编程基础'], ['hardware', '硬件与嵌入式'], ['practice', '项目复盘'], ['ai', '人工智能'], ['other', '其他']] },
+      { name: 'category', label: '主要分类', type: 'select', options: categoryOptions('note') },
       { name: 'visibility', label: '可见范围', type: 'select', options: [['personal', '仅自己可见'], ['campus', '校内可见'], ['public', '公开可见']] },
       { name: 'source', label: '引用来源（如有）', placeholder: '填写原始链接、作者或来源说明' },
       { name: 'license', label: '使用许可', type: 'select', options: usageLicenses.map((l) => [l.code, l.label]) },
@@ -64,7 +65,7 @@ export const createSchemas = {
     fields: [
       { name: 'title', label: '资源标题', placeholder: '例如：嵌入式开发入门指南', required: true },
       { name: 'url', label: '原始链接', type: 'url', placeholder: 'https://…', required: true },
-      { name: 'category', label: '资源类别', type: 'select', options: [['programming', '编程基础'], ['ai', '人工智能'], ['hardware', '嵌入式与硬件'], ['math', '数学基础'], ['competition', '竞赛资源'], ['other', '其他']] },
+      { name: 'category', label: '资源类别', type: 'select', options: categoryOptions('resource') },
       { name: 'source', label: '来源平台/作者（已知时）', placeholder: '填写来源平台、作者或机构' },
       { name: 'description', label: '资源简介与适合基础', type: 'textarea', placeholder: '说明资源内容、适合阶段和推荐理由' },
     ],
@@ -77,7 +78,10 @@ export const createSchemas = {
       { name: 'title', label: '竞赛名称或方向', placeholder: '填写官方赛事名称；不确定时注明方向', required: true },
       { name: 'host', label: '主办方', placeholder: '主办单位（待核实也可说明）' },
       { name: 'url', label: '官方来源链接', type: 'url', placeholder: 'https://…' },
-      { name: 'status', label: '信息状态', type: 'select', options: [['verify', '信息待核实'], ['history', '往届参考'], ['confirmed', '已有官方来源，仍需复核']] },
+      { name: 'category', label: '竞赛方向', type: 'select', options: categoryOptions('competition') },
+      { name: 'editionStatus', label: '往届属性', type: 'select', options: [['current', '当届'], ['past', '往届参考'], ['unknown', '待确认']] },
+      { name: 'registrationStage', label: '报名阶段', type: 'select', options: [['not_started', '未开始'], ['open', '报名中'], ['closed', '已截止'], ['ended', '已结束'], ['unknown', '待核实']] },
+      { name: 'dateCertainty', label: '日期可信度', type: 'select', options: [['official_confirmed', '官方已确认'], ['estimated_from_previous_year', '按往届估计'], ['user_submitted_unverified', '用户提交 · 待核实'], ['unknown', '待核实']] },
       { name: 'description', label: '补充说明', type: 'textarea', placeholder: '说明适用方向、日期来源或需要核实的内容' },
     ],
   },
@@ -88,7 +92,7 @@ export const createSchemas = {
     fields: [
       { name: 'title', label: '项目/案例标题', placeholder: '例如：从需求到原型的项目复盘', required: true },
       { name: 'summary', label: '项目简介', type: 'textarea', placeholder: '说明背景、目标、实现思路和实践结果', required: true },
-      { name: 'category', label: '项目方向', type: 'select', options: [['hardware', '智能硬件'], ['ai', '人工智能'], ['software', '软件项目'], ['other', '其他']] },
+      { name: 'category', label: '项目方向', type: 'select', options: categoryOptions('case') },
       { name: 'visibility', label: '基础展示范围', type: 'select', options: [['personal', '仅自己可见'], ['campus', '校内展示'], ['public', '公开展示']] },
       { name: 'details', label: '内容公开说明（可选）', type: 'textarea', placeholder: '哪些内容可展示？源代码、设计文件和完整文档默认不自动公开。' },
       { name: 'contributors', label: '共同作者确认情况', type: 'select', options: [['pending', '尚待确认'], ['confirmed', '已确认相关贡献者授权']] },

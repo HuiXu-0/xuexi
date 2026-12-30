@@ -164,8 +164,9 @@ EXECUTE ft_stmt;
 DEALLOCATE PREPARE ft_stmt;
 
 CREATE TABLE IF NOT EXISTS resource_notes (
-  resource_id VARCHAR(64) NOT NULL,
-  body        TEXT        NOT NULL,
+  resource_id    VARCHAR(64) NOT NULL,
+  body           TEXT        NOT NULL,
+  content_format VARCHAR(16) NOT NULL DEFAULT 'plain',
   PRIMARY KEY (resource_id),
   CONSTRAINT fk_resource_notes_resource FOREIGN KEY (resource_id) REFERENCES resources(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -178,6 +179,7 @@ CREATE TABLE IF NOT EXISTS resource_note_versions (
   title          VARCHAR(255) NOT NULL,
   summary        TEXT         NULL,
   body           TEXT         NOT NULL,
+  content_format VARCHAR(16)  NOT NULL DEFAULT 'plain',
   cover_title    VARCHAR(80)  NULL,
   cover_template VARCHAR(32)  NULL,
   cover_url      VARCHAR(500) NULL,
@@ -221,6 +223,8 @@ CREATE TABLE IF NOT EXISTS resource_competitions (
   registration_start DATE        NULL,
   registration_end   DATE        NULL,
   date_certainty     VARCHAR(32) NOT NULL DEFAULT 'unknown',
+  edition_status     VARCHAR(16) NOT NULL DEFAULT 'unknown',
+  registration_stage VARCHAR(16) NOT NULL DEFAULT 'unknown',
   categories         VARCHAR(255) NULL,
   PRIMARY KEY (resource_id),
   CONSTRAINT fk_resource_competitions_resource FOREIGN KEY (resource_id) REFERENCES resources(id) ON DELETE CASCADE
@@ -271,6 +275,8 @@ CREATE TABLE IF NOT EXISTS forum_posts (
   body            TEXT         NOT NULL,
   kind            VARCHAR(32)  NULL,
   status          VARCHAR(32)  NOT NULL DEFAULT 'published',
+  version         INT          NOT NULL DEFAULT 1,
+  resolved        TINYINT(1)   NOT NULL DEFAULT 0,
   created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   KEY ix_forum_posts_group (group_id),
@@ -658,6 +664,7 @@ CREATE TABLE IF NOT EXISTS learning_goals (
   goal_type               VARCHAR(32)  NOT NULL DEFAULT 'skill_learning',
   target_outcomes         TEXT         NOT NULL,
   target_date             DATE         NULL,
+  duration_weeks     INT         NULL,
   weekly_available_minutes INT         NULL,
   current_level           VARCHAR(64)  NULL,
   constraints             TEXT         NOT NULL,
@@ -992,4 +999,38 @@ CREATE TABLE IF NOT EXISTS user_agreements (
   PRIMARY KEY (id),
   UNIQUE KEY uq_user_agreement_version (user_id, version),
   CONSTRAINT fk_user_agreements_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+
+-- ══════════════════════════════════════════════════════════════
+-- 本人最近阅读记录（批次 5 · 续读）
+-- 仅本人可见；资源撤权/撤回后接口不再返回受限标题。
+-- ══════════════════════════════════════════════════════════════
+CREATE TABLE IF NOT EXISTS reading_history (
+  user_id     VARCHAR(64) NOT NULL,
+  resource_id VARCHAR(64) NOT NULL,
+  version     INT         NULL,
+  paragraph   INT         NOT NULL DEFAULT 0,
+  progress    DOUBLE      NOT NULL DEFAULT 0,
+  opened_at   DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at  DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_id, resource_id),
+  KEY ix_reading_history_user_time (user_id, updated_at),
+  CONSTRAINT fk_reading_history_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  CONSTRAINT fk_reading_history_resource FOREIGN KEY (resource_id) REFERENCES resources(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ══════════════════════════════════════════════════════════════
+-- 学习计划确认幂等记录（批次 5）
+-- 同一请求标识重复确认只落一份计划。
+-- ══════════════════════════════════════════════════════════════
+CREATE TABLE IF NOT EXISTS learning_plan_confirm_requests (
+  request_id VARCHAR(64) NOT NULL,
+  user_id    VARCHAR(64) NOT NULL,
+  plan_id    VARCHAR(64) NOT NULL,
+  created_at DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (request_id),
+  KEY ix_plan_confirm_user (user_id),
+  CONSTRAINT fk_plan_confirm_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  CONSTRAINT fk_plan_confirm_plan FOREIGN KEY (plan_id) REFERENCES learning_plans(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

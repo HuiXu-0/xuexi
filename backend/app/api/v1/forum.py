@@ -22,7 +22,7 @@ import json
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import func, or_, select
 from app.models.teacher_ops import ForumJoinRequest, TeacherNotice
 from app.models.users import UserRole, Role
@@ -128,15 +128,18 @@ def list_posts(
     ctx: CurrentUser,
     db: DbSession,
     group_id: str | None = None,
+    include_replies: bool = False,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
 ) -> dict[str, Any]:
-    """帖子列表。只返回已发布的。"""
+    """帖子列表。只返回已发布的顶层帖子；回复通过帖子详情回读。"""
     groups = select(ForumGroup.id).where(visible_groups(ctx))
     allowed = ForumPost.group_id.in_(groups)
     if ctx.user_id:
         allowed = or_(allowed, ForumPost.group_id.is_(None))
     query = select(ForumPost).where(ForumPost.status == "published", allowed)
+    if not include_replies:
+        query = query.where(ForumPost.parent_post_id.is_(None))
     if group_id:
         query = query.where(ForumPost.group_id == group_id)
     total = db.scalar(select(func.count()).select_from(query.subquery()))
@@ -145,18 +148,90 @@ def list_posts(
         query.order_by(ForumPost.created_at.desc()).limit(limit).offset(offset)
     ).scalars().all()
 
+    author_names, group_names = _display_maps(db, rows)
     items = [
-        {
-            "post_id": p.id,
-            "group_id": p.group_id,
-            "parent_post_id": p.parent_post_id,
-            "author_id": p.author_id,
-            "title": p.title,
-            "body": p.body,
-            "kind": p.kind,
-            "status": p.status,
-            "created_at": p.created_at.isoformat() if p.created_at else None,
-        }
+        _post_payload(p, author_names, group_names)
         for p in rows
     ]
     return {"total": total, "items": items, "limit": limit, "offset": offset}
+
+
+def _display_maps(db, posts) -> tuple[dict[str, str], dict[str, str]]:
+    """批量取作者显示名与小组名（缺失给明确文案，不逐条查库）。"""
+    author_ids = {p.author_id for p in posts if p.author_id}
+    group_ids = {p.group_id for p in posts if p.group_id}
+    author_names: dict[str, str] = {}
+    group_names: dict[str, str] = {}
+    if author_ids:
+        from app.models.users import User
+
+        for uid, name in db.execute(
+            select(User.id, User.display_name).where(User.id.in_(author_ids))
+        ).all():
+            author_names[uid] = name or "作者未公开"
+    if group_ids:
+        for gid, name in db.execute(
+            select(ForumGroup.id, ForumGroup.name).where(ForumGroup.id.in_(group_ids))
+        ).all():
+            group_names[gid] = name
+    return author_names, group_names
+
+
+def _post_payload(p: ForumPost, author_names: dict[str, str], group_names: dict[str, str]) -> dict[str, Any]:
+    return {
+        "post_id": p.id,
+        "group_id": p.group_id,
+        "group_name": group_names.get(p.group_id or "", "小组已不可用") if p.group_id else "",
+        "parent_post_id": p.parent_post_id,
+        "author_id": p.author_id,
+        "author_name": author_names.get(p.author_id or "", "作者未公开"),
+        "title": p.title,
+        "body": p.body,
+        "kind": p.kind,
+        "status": p.status,
+        "version": p.version or 1,
+        "resolved": bool(p.resolved),
+        "created_at": p.created_at.isoformat() if p.created_at else None,
+    }
+
+
+@router.get("/posts/{post_id}")
+def get_post(post_id: str, ctx: CurrentUser, db: DbSession) -> dict[str, Any]:
+    """帖子详情与回复列表。范围按当前权限重新判断，无权返回 404。"""
+    post = db.get(ForumPost, post_id)
+    if post is None or post.status not in ("published", "review"):
+        raise HTTPException(status_code=404, detail="帖子不存在或当前不可见")
+    if post.group_id:
+        allowed_group = db.scalar(
+            select(ForumGroup.id).where(visible_groups(ctx), ForumGroup.id == post.group_id)
+        )
+        if allowed_group is None:
+            raise HTTPException(status_code=404, detail="帖子不存在或当前不可见")
+    elif not ctx.user_id:
+        raise HTTPException(status_code=404, detail="帖子不存在或当前不可见")
+
+    replies = db.execute(
+        select(ForumPost)
+        .where(
+            ForumPost.parent_post_id == post.id,
+            ForumPost.status == "published",
+        )
+        .order_by(ForumPost.created_at.asc(), ForumPost.id.asc())
+    ).scalars().all()
+    author_names, group_names = _display_maps(db, [post, *replies])
+    can_resolve = bool(
+        ctx.user_id
+        and (
+            post.author_id == ctx.user_id
+            or (
+                post.group_id
+                and (lambda g: g is not None and group_service.can_manage_group(ctx, g))(
+                    db.get(ForumGroup, post.group_id)
+                )
+            )
+        )
+    )
+    payload = _post_payload(post, author_names, group_names)
+    payload["replies"] = [_post_payload(r, author_names, group_names) for r in replies]
+    payload["can_resolve"] = can_resolve
+    return payload

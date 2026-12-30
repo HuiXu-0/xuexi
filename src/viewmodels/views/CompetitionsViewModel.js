@@ -7,11 +7,13 @@
  */
 import { readResource } from '../shared/resourceActions.js'
 import { resourceRevision } from '../../models/services/resourceActions.js'
-import { onMounted, ref, computed, watch } from "vue"
+import { onMounted, computed, watch } from "vue"
 import { featureStore } from '../../models/stores/features.js'
 import {
   competitionFilters,
   competitionStatusOptions,
+  competitionStageOptions,
+  competitionCertaintyOptions,
   competitionChecklist,
 } from '../../models/data/pages.js'
 import { showToast } from '../../composables/useToast.js'
@@ -25,13 +27,17 @@ export function useCompetitionsViewModel() {
 
   const localMode = computed(() => featureStore.competition_submission)
 
-  // 筛选与路由查询同步（含信息状态）：刷新、后退、分享链接都能恢复
-  const { category, query, status } = useRouteFilters({
+  // 分类 + 往届属性（status）+ 报名阶段（stage）+ 日期可信度（certainty）同步路由
+  const { category, query, status, stage, certainty } = useRouteFilters({
     categories: competitionFilters.map((f) => f.value).filter((v) => v !== 'all'),
     statuses: competitionStatusOptions.map((o) => o.value).filter((v) => v !== 'all'),
+    extras: {
+      stage: competitionStageOptions.map((o) => o.value).filter((v) => v !== 'all'),
+      certainty: competitionCertaintyOptions.map((o) => o.value).filter((v) => v !== 'all'),
+    },
   })
 
-  // 服务端筛选 q / category；信息状态（可信度）仍在本地按返回结果筛
+  // 全部条件走服务端筛选（分类、往届属性、报名阶段、日期可信度、关键词）
   const {
     rawItems: backendItems,
     loading: listLoading,
@@ -41,24 +47,27 @@ export function useCompetitionsViewModel() {
     loadMore,
   } = useServerResourceList({
     resourceType: 'competition',
-    filters: () => ({ q: query.value, category: category.value }),
-    limit: 100,
+    filters: () => ({
+      q: query.value,
+      category: category.value,
+      edition: status.value,
+      stage: stage.value,
+      certainty: certainty.value,
+    }),
+    limit: 24,
   })
 
   onMounted(loadList)
 
   watch(resourceRevision, loadList)
-  const allItems = computed(() => backendItems.value.map(card => mapResourceCard(card, 'competition')))
-
-  const visible = computed(() => {
-    const st = status.value
-    return allItems.value.filter((c) => st === 'all' || c.status === st)
-  })
+  const visible = computed(() => backendItems.value.map(card => mapResourceCard(card, 'competition')))
 
   /** 空状态操作：清掉全部筛选条件 */
   function resetFilter() {
     category.value = 'all'
     status.value = 'all'
+    stage.value = 'all'
+    certainty.value = 'all'
     query.value = ''
     showToast('已清除筛选条件，显示全部竞赛线索。')
   }
@@ -72,9 +81,13 @@ export function useCompetitionsViewModel() {
     localMode,
     category,
     status,
+    stage,
+    certainty,
     query,
     listError,
     listLoading,
+    hasMore,
+    loadMore,
     loadList,
     visible,
     resetFilter,
@@ -82,6 +95,8 @@ export function useCompetitionsViewModel() {
     readResource,
     competitionFilters,
     competitionStatusOptions,
+    competitionStageOptions,
+    competitionCertaintyOptions,
     competitionChecklist,
   }
 }

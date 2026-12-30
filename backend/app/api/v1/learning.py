@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from app.api.deps import CurrentUser, DbSession, RequiredUser
+from app.core.config import get_settings
 from app.core.envelope import AgentEnvelope, envelope
 from app.core.errors import ConflictError
 from app.models.learning import LearningActivity, LearningGoal, LearningPlan
@@ -35,12 +36,23 @@ class ProfileUpdate(BaseModel):
     display_name: str | None = Field(default=None, min_length=1, max_length=128)
 
 
+GOAL_TYPES = (
+    "course_learning",
+    "skill_learning",
+    "competition_preparation",
+    "project_practice",
+    "career_exploration",
+)
+PLAN_WEEK_OPTIONS = (4, 8, 12)
+
+
 class GoalCreate(BaseModel):
     title: str = Field(min_length=1, max_length=255)
     goal_type: str = "skill_learning"
     target_outcomes: list[str] = Field(default_factory=list)
     target_date: str | None = None
     weekly_available_minutes: int | None = None
+    duration_weeks: int | None = Field(default=None, ge=1, le=52)
     current_level: str | None = None
     constraints: list[str] = Field(default_factory=list)
 
@@ -191,6 +203,7 @@ def create_goal(payload: GoalCreate, ctx: RequiredUser, db: DbSession) -> dict[s
             else None
         ),
         weekly_available_minutes=payload.weekly_available_minutes,
+        duration_weeks=payload.duration_weeks,
         current_level=payload.current_level,
         constraints=json.dumps(payload.constraints, ensure_ascii=False),
         status="active",
@@ -205,6 +218,7 @@ def create_goal(payload: GoalCreate, ctx: RequiredUser, db: DbSession) -> dict[s
         "goal_type": goal.goal_type,
         "target_outcomes": payload.target_outcomes,
         "weekly_available_minutes": goal.weekly_available_minutes,
+        "duration_weeks": goal.duration_weeks,
     }
 
 
@@ -274,17 +288,18 @@ def generate_plan(
 
     skill_ids = list(payload.required_skill_ids)
     inferred_skills = False
+    needs_skill_selection = False
     if not skill_ids:
         all_skills = db.execute(select(Skill)).scalars().all()
-        title_lower = (goal.title or "").lower()
         matched_skills = [
-            s.id
-            for s in all_skills
-            if s.name and (s.name.lower() in title_lower or any(tok in title_lower for tok in s.name.lower().split() if len(tok) >= 2))
+            s.id for s in all_skills if _skill_matches_title(s.name, goal.title)
         ]
-        skill_ids = matched_skills or [s.id for s in all_skills]
+        skill_ids = matched_skills
         if skill_ids:
             inferred_skills = True
+        else:
+            # 未匹配方向先让学生选，不再扩大到全部技能（批次 5 计划 §4.5）
+            needs_skill_selection = True
 
     plan_concepts = concepts_for_skills(db, skill_ids)
 
@@ -301,6 +316,8 @@ def generate_plan(
     warnings: list[str] = []
     if inferred_skills:
         warnings.append("未显式指定能力项，已按目标与平台知识本体匹配推荐能力路径。")
+    if needs_skill_selection:
+        warnings.append("未匹配到明确的学习方向，请先选择要学习的能力项。")
     draft = fallback
     generated_by = "rules"
 
@@ -350,9 +367,187 @@ def generate_plan(
             "draft": draft,
             "validation_errors": problems,
             "generated_by": generated_by,
+            "needs_skill_selection": needs_skill_selection,
         },
         warnings=warnings,
     )
+
+
+def _skill_matches_title(name: str | None, title: str | None) -> bool:
+    """能力项名称与目标标题是否匹配：全名包含或共享 2 字连续片段。"""
+    n = (name or "").lower().strip()
+    t = (title or "").lower()
+    if not n or not t:
+        return False
+    if n in t:
+        return True
+    nc, tc = n.replace(" ", ""), t.replace(" ", "")
+    return any(nc[i : i + 2] in tc for i in range(len(nc) - 1))
+
+
+def _validate_plan_goal_payload(payload: "GoalDraft") -> list[str]:
+    problems: list[str] = []
+    if not (payload.title or "").strip():
+        problems.append("请填写学习目标。")
+    if payload.goal_type not in GOAL_TYPES:
+        problems.append("目标类型必须是：" + "、".join(GOAL_TYPES))
+    if payload.duration_weeks not in PLAN_WEEK_OPTIONS:
+        problems.append("周数只能选择 4、8 或 12 周。")
+    if payload.weekly_available_minutes < 30 or payload.weekly_available_minutes > 10080:
+        problems.append("每周可投入分钟数需在 30 到 10080 之间。")
+    return problems
+
+
+class GoalDraft(BaseModel):
+    """试算/确认使用的目标输入（确认前不落正式目标）。"""
+
+    title: str = Field(default="", max_length=255)
+    goal_type: str = "skill_learning"
+    duration_weeks: int = 8
+    weekly_available_minutes: int = 300
+    required_skill_ids: list[str] = Field(default_factory=list)
+    material_refs: list[str] = Field(default_factory=list)
+    current_level: str | None = None
+    constraints: list[str] = Field(default_factory=list)
+
+
+class PlanTrialRequest(GoalDraft):
+    pass
+
+
+def _check_material_refs(db: Session, ctx, refs: list[str]) -> tuple[list[str], list[str]]:
+    from app.models.resources import Resource
+    from app.services.permission_service import can_view_resource
+
+    valid: list[str] = []
+    problems: list[str] = []
+    for rid in dict.fromkeys(r for r in refs if r):
+        resource = db.get(Resource, rid)
+        if resource is None:
+            problems.append(f"引用的资料不存在：{rid}")
+        elif not can_view_resource(ctx, resource):
+            problems.append(f"引用的资料当前不可访问：{rid}")
+        else:
+            valid.append(rid)
+    return valid, problems
+
+
+def _build_trial(
+    db: Session, ctx, payload: GoalDraft
+) -> tuple[dict[str, Any], list[str], list[str], bool]:
+    """生成试算草案（不落库）。规则生成与模型生成共用 validate_plan 校验。"""
+    from sqlalchemy import select
+
+    from app.models.learning import Skill
+
+    problems = _validate_plan_goal_payload(payload)
+    warnings: list[str] = []
+    if problems:
+        return {"stages": [], "assumptions": [], "coverage": {}}, problems, warnings, False
+
+    skill_ids = list(payload.required_skill_ids)
+    needs_selection = False
+    if not skill_ids:
+        all_skills = db.execute(select(Skill)).scalars().all()
+        skill_ids = [s.id for s in all_skills if _skill_matches_title(s.name, payload.title)]
+        if not skill_ids:
+            needs_selection = True
+            warnings.append("未匹配到明确的学习方向，请先选择要学习的能力项。")
+
+    valid_refs, ref_problems = _check_material_refs(db, ctx, payload.material_refs)
+    problems.extend(ref_problems)
+
+    goal = LearningGoal(
+        id="trial",
+        user_id=ctx.user_id or "",
+        title=payload.title.strip(),
+        goal_type=payload.goal_type,
+        target_outcomes="[]",
+        weekly_available_minutes=payload.weekly_available_minutes,
+        duration_weeks=payload.duration_weeks,
+        current_level=payload.current_level,
+        constraints=json.dumps(payload.constraints, ensure_ascii=False),
+        status="active",
+        created_at=__import__("datetime").datetime.now(),
+    )
+    plan_concepts = concepts_for_skills(db, skill_ids)
+    draft = svc.build_plan_draft(
+        db,
+        ctx,
+        goal=goal,
+        required_skill_ids=skill_ids,
+        plan_concepts=plan_concepts,
+        weekly_minutes=payload.weekly_available_minutes,
+    )
+    draft["goal_title"] = payload.title.strip()
+    draft["goal_type"] = payload.goal_type
+    draft["duration_weeks"] = payload.duration_weeks
+    draft["weekly_available_minutes"] = payload.weekly_available_minutes
+    draft["material_refs"] = valid_refs
+    # 关联资源标题（批量查询；供试算草案直接显示标题而不是内部编号）
+    from app.models.resources import Resource as _Resource
+
+    draft_rids = {
+        rid
+        for stage in draft.get("stages") or []
+        for task in stage.get("tasks") or []
+        for rid in (task.get("resource_ids") or [])
+    }
+    if draft_rids:
+        titles = {
+            row.id: row.title
+            for row in db.execute(
+                select(_Resource.id, _Resource.title).where(_Resource.id.in_(draft_rids))
+            ).all()
+        }
+        draft["resource_titles"] = {rid: titles.get(rid, "资料暂不可用") for rid in draft_rids}
+    if valid_refs and draft.get("stages"):
+        # 带入的材料引用进入第一阶段的资源清单（去重）
+        tasks = draft["stages"][0].get("tasks") or []
+        if tasks:
+            tasks[0]["resource_ids"] = list(
+                dict.fromkeys(list(tasks[0].get("resource_ids") or []) + valid_refs)
+            )
+    if problems:
+        return draft, problems, warnings, needs_selection
+    problems = svc.validate_plan(db, ctx, draft, goal)
+    return draft, problems, warnings, needs_selection
+
+
+def _budget_payload(payload: GoalDraft, draft: dict[str, Any]) -> dict[str, Any]:
+    planned = 0
+    for stage in draft.get("stages") or []:
+        for task in stage.get("tasks") or []:
+            try:
+                planned += int(task.get("estimated_minutes") or 0)
+            except (TypeError, ValueError):
+                pass
+    budget_minutes = int(payload.duration_weeks) * int(payload.weekly_available_minutes)
+    return {
+        "duration_weeks": payload.duration_weeks,
+        "weekly_available_minutes": payload.weekly_available_minutes,
+        "budget_minutes": budget_minutes,
+        "planned_minutes": planned,
+        "over_budget": planned > budget_minutes,
+    }
+
+
+@router.post("/plans/trial")
+def trial_plan(
+    payload: PlanTrialRequest, ctx: RequiredUser, db: DbSession
+) -> dict[str, Any]:
+    """学习计划试算：只返回草案与预算校验，**不创建目标、不落库**。"""
+    if not get_settings().feature_planner_generation:
+        raise HTTPException(status_code=403, detail="学习规划生成功能当前未开启。")
+    draft, problems, warnings, needs_selection = _build_trial(db, ctx, payload)
+    return {
+        "draft": draft,
+        "validation_errors": problems,
+        "warnings": warnings,
+        "needs_skill_selection": needs_selection,
+        "budget": _budget_payload(payload, draft),
+        "generated_by": "rules",
+    }
 
 
 class PlanConfirmRequest(BaseModel):
@@ -360,27 +555,150 @@ class PlanConfirmRequest(BaseModel):
 
     草案由前端回传，但**服务端会重新校验一遍** ——
     不信任前端传来的内容（设计书 §9.1 同一原则）。
+    两种用法：
+    - 旧流程：传 `goal_id`（目标此前已由 `/goals` 创建）；
+    - 新流程：传 `goal`（首批试算后确认），一次创建目标、计划、阶段和任务；
+      `request_id` 用于幂等去重，重复确认只落一份计划，失败全部回滚。
     """
 
-    goal_id: str
+    goal_id: str | None = None
+    goal: GoalDraft | None = None
     draft: dict[str, Any] = Field(default_factory=dict)
+    request_id: str | None = Field(default=None, max_length=64)
 
 
 @router.post("/plans/confirm", status_code=201)
 def confirm_plan(
     payload: PlanConfirmRequest, ctx: RequiredUser, db: DbSession
 ) -> dict[str, Any]:
-    """确认并保存草案。"""
-    goal = db.get(LearningGoal, payload.goal_id)
-    if goal is None or goal.user_id != ctx.user_id:
-        raise HTTPException(status_code=404, detail="学习目标不存在")
+    """确认并保存草案（目标 + 计划 + 阶段 + 任务同一事务；支持请求标识幂等）。"""
+    import uuid as _uuid
+    from datetime import datetime as _dt
 
-    problems = svc.validate_plan(db, ctx, payload.draft, goal)
-    if problems:
-        raise HTTPException(status_code=422, detail={"validation_errors": problems})
+    from sqlalchemy import select as _select
 
-    plan = svc.persist_plan(db, ctx, goal=goal, draft=payload.draft)
-    return {"plan_id": plan.id, "version": plan.version, "status": plan.status}
+    from app.models.learning import PlanConfirmRequest as _ConfirmLog
+
+    if not get_settings().feature_planner_generation:
+        raise HTTPException(status_code=403, detail="学习规划生成功能当前未开启。")
+
+    request_id = (payload.request_id or "").strip() or None
+    if request_id:
+        existing = db.get(_ConfirmLog, request_id)
+        if existing is not None:
+            if existing.user_id != ctx.user_id:
+                raise HTTPException(status_code=409, detail="请求标识冲突，请重新提交。")
+            plan = db.get(LearningPlan, existing.plan_id)
+            if plan is not None:
+                return {
+                    "plan_id": plan.id,
+                    "goal_id": plan.goal_id,
+                    "version": plan.version,
+                    "status": plan.status,
+                    "deduplicated": True,
+                }
+
+    created_goal = False
+    try:
+        if payload.goal_id:
+            goal = db.get(LearningGoal, payload.goal_id)
+            if goal is None or goal.user_id != ctx.user_id:
+                raise HTTPException(status_code=404, detail="学习目标不存在")
+        elif payload.goal is not None:
+            goal_problems = _validate_plan_goal_payload(payload.goal)
+            if goal_problems:
+                raise HTTPException(
+                    status_code=422, detail={"validation_errors": goal_problems}
+                )
+            refs, ref_problems = _check_material_refs(db, ctx, payload.goal.material_refs)
+            if ref_problems:
+                raise HTTPException(
+                    status_code=422, detail={"validation_errors": ref_problems}
+                )
+            goal = LearningGoal(
+                id=f"goal_{_uuid.uuid4().hex[:12]}",
+                user_id=ctx.user_id or "",
+                title=payload.goal.title.strip(),
+                goal_type=payload.goal.goal_type,
+                target_outcomes="[]",
+                weekly_available_minutes=payload.goal.weekly_available_minutes,
+                duration_weeks=payload.goal.duration_weeks,
+                current_level=payload.goal.current_level,
+                constraints=json.dumps(payload.goal.constraints, ensure_ascii=False),
+                status="active",
+                created_at=_dt.now(),
+            )
+            db.add(goal)
+            db.flush()
+            created_goal = True
+            # 回读校验：材料引用必须仍然可访问，且草案预算不得超过周预算
+            draft = dict(payload.draft or {})
+            draft["material_refs"] = refs
+        else:
+            raise HTTPException(status_code=422, detail={"validation_errors": ["缺少学习目标。"]})
+
+        problems = svc.validate_plan(db, ctx, payload.draft, goal)
+        if problems:
+            db.rollback()
+            raise HTTPException(status_code=422, detail={"validation_errors": problems})
+
+        plan = svc.persist_plan(db, ctx, goal=goal, draft=payload.draft, commit=False)
+        if payload.request_id:
+            db.add(
+                _ConfirmLog(
+                    request_id=request_id,
+                    user_id=ctx.user_id or "",
+                    plan_id=plan.id,
+                    created_at=_dt.now(),
+                )
+            )
+        db.commit()
+        db.refresh(plan)
+    except HTTPException:
+        if created_goal or db.new:
+            db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise
+
+    return {
+        "plan_id": plan.id,
+        "goal_id": plan.goal_id,
+        "version": plan.version,
+        "status": plan.status,
+        "goal_title": goal.title,
+        "duration_weeks": goal.duration_weeks,
+        "weekly_available_minutes": goal.weekly_available_minutes,
+    }
+
+
+def _task_resource_items(db: Session, task) -> list[dict[str, Any]]:
+    """批量返回任务引用资源的可展示标题与类型；缺失给「资料暂不可用」。"""
+    from sqlalchemy import select as _select
+
+    from app.models.resources import Resource as _Resource
+
+    ids = [rt.resource_id for rt in task.resources]
+    if not ids:
+        return []
+    rows = db.execute(
+        _select(_Resource.id, _Resource.title, _Resource.resource_type).where(
+            _Resource.id.in_(ids)
+        )
+    ).all()
+    by_id = {row.id: row for row in rows}
+    out = []
+    for rid in ids:
+        row = by_id.get(rid)
+        out.append(
+            {
+                "resource_id": rid,
+                "title": row.title if row is not None else "资料暂不可用",
+                "resource_type": row.resource_type if row is not None else "",
+            }
+        )
+    return out
 
 
 def _serialize_plan(db: Session, plan: LearningPlan) -> dict[str, Any]:
@@ -413,6 +731,7 @@ def _serialize_plan(db: Session, plan: LearningPlan) -> dict[str, Any]:
                         "status": t.status,
                         "completion_criteria": json.loads(t.completion_criteria or "[]"),
                         "resource_ids": [rt.resource_id for rt in t.resources],
+                        "resource_items": _task_resource_items(db, t),
                         "concept_ids": [link.concept_id for link in t.concepts],
                         "skill_ids": sorted(link.skill_id for link in t.skills),
                     }
@@ -426,6 +745,9 @@ def _serialize_plan(db: Session, plan: LearningPlan) -> dict[str, Any]:
         "plan_id": plan.id,
         "goal_id": plan.goal_id,
         "goal_title": goal.title if goal else "",
+        "goal_type": goal.goal_type if goal else "",
+        "duration_weeks": goal.duration_weeks if goal else None,
+        "weekly_available_minutes": goal.weekly_available_minutes if goal else None,
         "version": plan.version,
         "status": plan.status,
         "lock_version": plan.lock_version,

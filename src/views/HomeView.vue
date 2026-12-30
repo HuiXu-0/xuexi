@@ -1,20 +1,14 @@
 <script setup>
 import AppIcon from '../components/AppIcon.vue'
-import HeroCanvas from '../components/HeroCanvas.vue'
 import { useHomeViewModel } from '../viewmodels/views/HomeViewModel.js'
 
-const { search, query, discoverFilter, saved, busy, savedError, refresh, emptySuggestions, loading, error, load, types, icons, filteredDiscover, submitSearch, deepSearch, applySuggestion, collapseSearch, openResult, discoverAll, discoverFilters, heroSuggestions, readResource, onCoverError, authStore } = useHomeViewModel()
+const { search, query, discoverFilter, saved, busy, savedError, refresh, emptySuggestions, loading, error, load, types, icons, filteredDiscover, submitSearch, deepSearch, applySuggestion, collapseSearch, openResult, discoverAll, discoverFilters, heroSuggestions, readResource, onCoverError, authStore, composing, onCompositionStart, onCompositionEnd, readingItems } = useHomeViewModel()
 </script>
 
 <template>
   <div>
     <section class="hero" aria-labelledby="heroTitle">
-      <HeroCanvas />
-      <span class="dot-orbit d1" aria-hidden="true"></span>
-      <span class="dot-orbit d2" aria-hidden="true"></span>
-      <span class="dot-orbit d3" aria-hidden="true"></span>
-      <span class="dot-orbit d4" aria-hidden="true"></span>
-
+      <!-- 首页停止挂载粒子画布与漂浮装饰，搜索附近保持静止（计划 §1 取舍） -->
       <div class="hero-grid" :class="{ searching: search.active }">
         <div class="hero-copy">
           <div class="eyebrow"><span class="eyebrow-line"></span> LEARNING LIBRARY</div>
@@ -37,6 +31,9 @@ const { search, query, discoverFilter, saved, busy, savedError, refresh, emptySu
                 autocomplete="off"
                 aria-controls="searchResults"
                 enterkeyhint="search"
+                @compositionstart="onCompositionStart"
+                @compositionend="onCompositionEnd"
+                @keydown.enter="composing && $event.preventDefault()"
               />
               <button class="search-btn" type="submit">
                 搜索 <AppIcon name="i-arrow" />
@@ -48,6 +45,7 @@ const { search, query, discoverFilter, saved, busy, savedError, refresh, emptySu
               <div class="search-dropdown-head">
                 <strong>{{ search.title }}</strong>
                 <span v-if="!search.error && !search.loading">{{ search.count }} 条平台匹配</span>
+                <span v-if="search.deepLoading" role="status">深度搜索中，保留当前普通结果…</span>
               </div>
 
               <div v-if="search.error" class="search-agent-bar" role="alert">{{ search.error }}</div>
@@ -124,7 +122,7 @@ const { search, query, discoverFilter, saved, busy, savedError, refresh, emptySu
         <aside v-if="authStore.loggedIn" class="continue-panel" aria-labelledby="continueTitle">
           <div class="continue-heading">
             <h2 id="continueTitle"><AppIcon name="i-bookmark" />最近收藏</h2>
-            <RouterLink class="text-link" :to="{ name: 'notes', hash: '#saved' }">我的收藏 <AppIcon name="i-arrow" /></RouterLink>
+            <RouterLink class="text-link" :to="{ name: 'profile', query: { tab: 'saved' } }">我的收藏 <AppIcon name="i-arrow" /></RouterLink>
           </div>
           <p v-if="savedError" role="alert">{{ savedError }} <button class="mini-btn" @click="refresh">重试</button></p>
           <p v-else-if="busy && !saved.length" role="status">正在读取收藏…</p>
@@ -137,9 +135,20 @@ const { search, query, discoverFilter, saved, busy, savedError, refresh, emptySu
           <template v-else>
             <p>还没有收藏。打开一份资料，点击「收藏」，这里就能找到它。</p>
             <div class="page-actions">
-              <RouterLink class="outline-btn" to="/notes#library">浏览笔记</RouterLink>
+              <RouterLink class="outline-btn" :to="{ name: 'notes' }">浏览笔记</RouterLink>
               <RouterLink class="outline-btn" to="/resources">找学习资源</RouterLink>
             </div>
+          </template>
+
+          <template v-if="readingItems.length">
+            <div class="continue-heading">
+              <h2><AppIcon name="i-book" />继续阅读</h2>
+              <RouterLink class="text-link" :to="{ name: 'profile', query: { tab: 'learning' } }">最近阅读 <AppIcon name="i-arrow" /></RouterLink>
+            </div>
+            <button v-for="item in readingItems" :key="item.resource_id" class="continue-row" @click="readResource(item.resource_id, $event)">
+              <AppIcon name="i-file" />
+              <span>{{ item.title }}</span><AppIcon name="i-arrow" />
+            </button>
           </template>
         </aside>
       </div>
@@ -211,7 +220,8 @@ const { search, query, discoverFilter, saved, busy, savedError, refresh, emptySu
         <p v-if="loading" role="status">正在读取学习资料…</p>
         <p v-else-if="error" role="alert">{{ error }} <button class="mini-btn" @click="load">重试</button></p>
         <div v-else-if="!filteredDiscover.length" class="no-results">
-          暂时没有可查看的资料。
+          <p>这个类型暂时没有可查看的内容。</p>
+          <button class="mini-btn" type="button" @click="discoverFilter = 'all'">查看全部内容</button>
         </div>
       </div>
     </section>

@@ -163,19 +163,20 @@ export const navByRole = {
   student: [
     { key: 'home', label: '首页', route: 'home', icon: 'i-grid' },
     {
-      key: 'platform',
-      label: '学习平台',
+      key: 'library',
+      label: '资料库',
       icon: 'i-book',
       children: [
-        { route: 'forum', label: '学习论坛' },
         { route: 'notes', label: '学习笔记' },
-        { route: 'competitions', label: '竞赛资源' },
+        { route: 'noteCreate', label: '写一篇长文' },
         { route: 'resources', label: '资源导航' },
         { route: 'cases', label: '优秀案例' },
+        { route: 'competitions', label: '竞赛资源' },
       ],
     },
-    { key: 'planner', label: '学习规划', route: 'planner', icon: 'i-target' },
-    { key: 'profile', label: '个人中心', route: 'profile', icon: 'i-file' },
+    { key: 'forum', label: '小组', route: 'forum', icon: 'i-users' },
+    { key: 'planner', label: '学习规划', route: 'planner', icon: 'i-target', requires: 'planner_generation' },
+    { key: 'profile', label: '我的', route: 'profile', icon: 'i-file' },
   ],
   teacher: [
     { key: 'teacher', label: '教师工作台', route: 'teacher', icon: 'i-book' },
@@ -198,7 +199,16 @@ export const navByRole = {
       /* 仅获授权的学校内容管理员可见（§4.2） */
       requires: 'contentAdmin',
     },
-    { key: 'notes', label: '学习笔记', route: 'notes', icon: 'i-file' },
+    {
+      key: 'community',
+      label: '学习社区',
+      icon: 'i-users',
+      children: [
+        { route: 'notes', label: '资料库' },
+        { route: 'forum', label: '小组' },
+        { route: 'planner', label: '学习规划' },
+      ],
+    },
     { key: 'profile', label: '个人中心', route: 'profile', icon: 'i-file' },
   ],
   admin: [
@@ -225,7 +235,16 @@ export const navByRole = {
         { route: 'adminConfig', label: '基础配置' },
       ],
     },
-    { key: 'notes', label: '学习笔记', route: 'notes', icon: 'i-file' },
+    {
+      key: 'adminCommunity',
+      label: '学习社区',
+      icon: 'i-users',
+      children: [
+        { route: 'notes', label: '资料库' },
+        { route: 'forum', label: '小组' },
+        { route: 'planner', label: '学习规划' },
+      ],
+    },
     { key: 'profile', label: '个人中心', route: 'profile', icon: 'i-file' },
   ],
 }

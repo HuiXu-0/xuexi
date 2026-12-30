@@ -9,6 +9,7 @@ import { computed } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import { useDevice } from '../../composables/useDevice.js'
 import { authStore } from '../../models/stores/auth.js'
+import { featureStore } from '../../models/stores/features.js'
 
 export function useMobileTabBarViewModel() {
   /**
@@ -24,20 +25,25 @@ export function useMobileTabBarViewModel() {
   const router = useRouter()
   const { isMobile } = useDevice()
 
-  /** 学生端：首页 / 学习平台 / 规划 / 我的 */
-  const studentTabs = [
-    { route: 'home', label: '首页', icon: 'i-grid' },
-    { route: 'forum', label: '论坛', icon: 'i-users' },
-    { route: 'notes', label: '笔记', icon: 'i-book' },
-    { route: 'planner', label: '规划', icon: 'i-target' },
-    { route: 'profile', label: '我的', icon: 'i-file' },
-  ]
+  /** 学生端：首页 / 资料库 / 小组 / 规划 / 我的（与桌面导航同一顺序；规划关闭时不留占位） */
+  const studentTabs = computed(() => {
+    const tabs = [
+      { route: 'home', label: '首页', icon: 'i-grid' },
+      { route: 'notes', label: '资料库', icon: 'i-book' },
+      { route: 'forum', label: '小组', icon: 'i-users' },
+      { route: 'profile', label: '我的', icon: 'i-file' },
+    ]
+    if (featureStore.planner_generation !== false) {
+      tabs.splice(3, 0, { route: 'planner', label: '规划', icon: 'i-target' })
+    }
+    return tabs
+  })
 
-  /** 教师端：工作台 / 小组 / 笔记 / 我的 */
+  /** 教师端：工作台 / 资料库 / 小组 / 我的 */
   const teacherTabs = [
     { route: 'teacher', label: '工作台', icon: 'i-book' },
+    { route: 'notes', label: '资料库', icon: 'i-file' },
     { route: 'forum', label: '小组', icon: 'i-users' },
-    { route: 'notes', label: '笔记', icon: 'i-file' },
     { route: 'profile', label: '我的', icon: 'i-grid' },
   ]
 
@@ -57,7 +63,7 @@ export function useMobileTabBarViewModel() {
   const tabs = computed(() => {
     if (authStore.role === 'teacher') return teacherTabs
     if (authStore.role === 'admin') return adminTabs
-    return studentTabs
+    return studentTabs.value
   })
 
   /* 详情类页面（教师工作台、管理员端等）不属于 tab 目标，此时不高亮任何一项 */

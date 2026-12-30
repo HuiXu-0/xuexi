@@ -132,6 +132,7 @@ def save_working_version(
     source_note: str | None,
     tags: list[str],
     state: str = "draft",
+    content_format: str = "plain",
 ) -> ResourceNoteVersion:
     """写入/更新某个版本号的工作稿；更早的未定稿标记为 superseded（保留历史）。"""
     row = get_version(db, resource.id, version)
@@ -144,6 +145,7 @@ def save_working_version(
             title=title.strip(),
             summary=summary.strip(),
             body=body,
+            content_format=content_format,
             cover_title=cover_title,
             cover_template=cover_template,
             cover_url=cover_url,
@@ -160,6 +162,7 @@ def save_working_version(
         row.title = title.strip()
         row.summary = summary.strip()
         row.body = body
+        row.content_format = content_format
         row.cover_title = cover_title
         row.cover_template = cover_template
         row.cover_url = cover_url
@@ -185,7 +188,12 @@ def save_working_version(
 
 
 def create_initial_version(
-    db: Session, resource: Resource, *, body: str, tags: list[str]
+    db: Session,
+    resource: Resource,
+    *,
+    body: str,
+    tags: list[str],
+    content_format: str = "plain",
 ) -> ResourceNoteVersion:
     """首存：为新建笔记建立第 1 版工作稿，与资源主表内容一致。"""
     return save_working_version(
@@ -195,6 +203,7 @@ def create_initial_version(
         title=resource.title,
         summary=resource.summary or "",
         body=body,
+        content_format=content_format,
         cover_title=resource.cover_title,
         cover_template=resource.cover_template,
         cover_url=resource.cover_url,
@@ -212,6 +221,7 @@ def version_snapshot(row: ResourceNoteVersion) -> dict[str, str]:
         "title": row.title,
         "summary": row.summary or "",
         "body": row.body or "",
+        "content_format": row.content_format or "plain",
         "url": "",
         "source_note": row.source_note or "",
         "visibility": row.visibility,
@@ -269,9 +279,16 @@ def apply_published(
         f"{(version_row.body or '')[:2000]}"
     )
     if resource.note is None:
-        db.add(ResourceNote(resource_id=resource.id, body=version_row.body))
+        db.add(
+            ResourceNote(
+                resource_id=resource.id,
+                body=version_row.body,
+                content_format=version_row.content_format or "plain",
+            )
+        )
     else:
         resource.note.body = version_row.body
+        resource.note.content_format = version_row.content_format or "plain"
     _sync_tags(db, resource, tags)
 
     resource.published_version = version_row.version
@@ -317,6 +334,7 @@ def backfill_published_pointers(db: Session) -> int:
                     title=r.title,
                     summary=r.summary or "",
                     body=body or "",
+                    content_format=(r.note.content_format if r.note is not None else "plain") or "plain",
                     cover_title=r.cover_title,
                     cover_template=r.cover_template,
                     cover_url=r.cover_url,
@@ -347,6 +365,7 @@ def overlay_card(card: dict[str, Any], row: ResourceNoteVersion) -> dict[str, An
     out["title"] = row.title
     out["summary"] = row.summary or ""
     out["body"] = row.body or ""
+    out["content_format"] = row.content_format or "plain"
     out["cover_title"] = row.cover_title
     out["cover_template"] = row.cover_template
     out["cover_url"] = row.cover_url

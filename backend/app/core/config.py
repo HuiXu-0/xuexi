@@ -152,6 +152,14 @@ class Settings(BaseSettings):
     # 老账号的同意记录保留旧版本，登录用户可重新确认（POST /api/auth/agreement）。
     agreement_version: str = "v1"
 
+    # ── 分项功能开关（批次 5：每项可独立关闭，回退方法见 docs/feature-flags.md）──
+    # 环境变量 FEATURE_* 置 false 即可退回对应功能，不影响登录、阅读与已保存内容。
+    feature_long_form_editor: bool = True
+    feature_reading_history: bool = True
+    feature_planner_generation: bool = True
+    feature_forum_discussion: bool = True
+    feature_related_recommendations: bool = True
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

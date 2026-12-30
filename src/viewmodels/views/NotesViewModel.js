@@ -19,6 +19,7 @@ import { authStore } from '../../models/stores/auth.js'
 import { readResource } from '../shared/resourceActions.js'
 import { resourceRevision, submitRevision } from '../../models/services/resourceActions.js'
 import { clearNoteDraft, readNoteDraft, writeNoteDraft } from '../../models/services/formDrafts.js'
+import { featureStore } from '../../models/stores/features.js'
 
 export function useNotesViewModel() {
   const route = useRoute()
@@ -283,6 +284,11 @@ export function useNotesViewModel() {
     openCreateForm('note', createSchemas, event)
   }
 
+  /** 长文编辑器（独立页面 /notes/new） */
+  function openNewEditor() {
+    router.push({ name: 'noteCreate' })
+  }
+
   return {
     category,
     query,
@@ -317,6 +323,8 @@ export function useNotesViewModel() {
     withdrawNote,
     resetFilter,
     openCreateNote,
+    openNewEditor,
+    featureStore,
     noteFilters,
     authStore,
     readResource,

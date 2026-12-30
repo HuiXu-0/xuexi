@@ -3,8 +3,10 @@ import AppIcon from './AppIcon.vue'
 import { useRelatedBlockViewModel } from '../viewmodels/components/RelatedBlockViewModel.js'
 
 const props = defineProps({
-  /** 当前内容的标题，用它定位关联对象 */
-  title: { type: String, required: true },
+  /** 当前内容的资源编号（优先：服务端按同一分类/共同标签查询） */
+  resourceId: { type: String, default: '' },
+  /** 兼容旧的按标题定位（无 resourceId 时使用） */
+  title: { type: String, default: '' },
   /** 最多显示几条 */
   limit: { type: Number, default: 4 },
   /** 区块标题 */
@@ -18,7 +20,7 @@ const { related, open } = useRelatedBlockViewModel(props)
   <div v-if="related.length" class="related-block">
     <div class="related-head">
       <h3>{{ heading }}</h3>
-      <span class="related-note">按标签与主题匹配，仅提供导航</span>
+      <span class="related-note">按分类与共同标签匹配，仅提供导航并重新校验权限</span>
     </div>
     <div class="related-grid">
       <button

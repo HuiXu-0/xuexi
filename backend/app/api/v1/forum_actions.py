@@ -930,7 +930,8 @@ def create_post(payload: PostCreate, ctx: RequiredUser, db: DbSession) -> dict[s
     """发布论坛帖子。"""
     _require_login(ctx)
 
-    if not get_settings().local_mode:
+    settings = get_settings()
+    if not settings.feature_forum_discussion or not settings.local_mode:
         raise HTTPException(status_code=403, detail="试点期间暂不开放发帖和回复。")
     if payload.kind not in POST_KINDS:
         raise HTTPException(status_code=400, detail=f"内容类型只能是 {' / '.join(POST_KINDS)}")
@@ -995,7 +996,8 @@ def reply_post(
     """回复一个帖子。"""
     _require_login(ctx)
 
-    if not get_settings().local_mode:
+    settings = get_settings()
+    if not settings.feature_forum_discussion or not settings.local_mode:
         raise HTTPException(status_code=403, detail="试点期间暂不开放发帖和回复。")
     parent = db.get(ForumPost, post_id)
     if parent is None:
@@ -1024,6 +1026,20 @@ def reply_post(
     )
     db.add(reply)
     db.flush()
+    # 回复通知楼主（不给自己发）；链接带帖子编号，点击直达该帖
+    if parent.author_id and parent.author_id != ctx.user_id and parent.parent_post_id is None:
+        group_part = f"group={parent.group_id}&" if parent.group_id else ""
+        notify(
+            db,
+            user_id=parent.author_id,
+            kind="forum_reply",
+            title="你的帖子有新回复",
+            body="",
+            link=f"/forum?{group_part}post={parent.id}",
+            ref_type="forum_post",
+            ref_id=parent.id,
+            dedupe_key=f"forum_reply:{reply.id}",
+        )
     record_audit(
         db,
         actor_type="user",
@@ -1041,4 +1057,53 @@ def reply_post(
         "group_id": reply.group_id,
         "created_at": reply.created_at.isoformat(),
         "message": "回复已发布。",
+    }
+
+
+class ResolveBody(BaseModel):
+    """标记问题求助帖是否已解决。"""
+
+    resolved: bool = True
+
+
+@router.post("/posts/{post_id}/resolve")
+def resolve_post(
+    post_id: str,
+    payload: ResolveBody,
+    ctx: RequiredUser,
+    db: DbSession,
+) -> dict[str, Any]:
+    """标记/取消「已解决」：仅楼主或本组管理者可操作。"""
+    _require_login(ctx)
+    post = db.get(ForumPost, post_id)
+    if post is None or post.parent_post_id is not None:
+        raise HTTPException(status_code=404, detail="帖子不存在")
+    if post.status not in ("published", "review"):
+        raise HTTPException(status_code=409, detail="该帖子当前不可标记")
+
+    allowed = post.author_id == ctx.user_id
+    group = db.get(ForumGroup, post.group_id) if post.group_id else None
+    if not allowed and group is not None and _can_manage(db, ctx, group):
+        allowed = True
+    if not allowed:
+        raise HTTPException(status_code=403, detail="只有楼主或本组管理者可以标记解决状态")
+
+    post.resolved = bool(payload.resolved)
+    post.version = (post.version or 1) + 1
+    record_audit(
+        db,
+        actor_type="user",
+        actor_id=ctx.user_id,
+        action="forum.post_resolve",
+        target_type="forum_post",
+        target_id=post.id,
+        reason="标记已解决" if payload.resolved else "取消已解决",
+        result=post.title,
+    )
+    db.refresh(post)
+    return {
+        "post_id": post.id,
+        "resolved": bool(post.resolved),
+        "version": post.version,
+        "message": "已标记为已解决。" if payload.resolved else "已恢复为未解决。",
     }

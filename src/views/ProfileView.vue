@@ -2,7 +2,7 @@
 import AppIcon from '../components/AppIcon.vue'
 import { useProfileViewModel } from '../viewmodels/views/ProfileViewModel.js'
 
-const { profileTabs, activeTab, setTab, savedItems, savedBusy, savedError, loadSaved, toggleSaved, readResource, works, worksLoading, worksError, workTypeLabels, workStatusLabels, loadWorks, goNotesMine, displayName, direction, bio, profileVersion, profileLoading, profileSaving, profileError, myFeedbacks, feedbackError, myReports, reportError, myAppeals, appealError, myModerationCases, moderationCaseError, refreshProgress, loadProfile, privacy, privacySaving, privacyError, savePrivacy, teacherConfirm, isTeacherRole, tcTeacherNo, tcDepartment, tcNote, tcBusy, tcError, submitTeacherConfirmation, appealCase, feedbackStatusLabels, caseStatusLabels, reportStatusLabels, appealStatusLabels, currentRole, currentRoute, profileTitle, availableRoles, saveProfile, onLogout, profileContentLinks, feedbackLabel, authStore } = useProfileViewModel()
+const { profileTabs, activeTab, setTab, savedItems, savedBusy, savedError, loadSaved, toggleSaved, readResource, works, worksLoading, worksError, workTypeLabels, workStatusLabels, loadWorks, goNotesMine, readingItems, readingBusy, readingError, loadReading, removeReading, clearReading, displayName, direction, bio, profileVersion, profileLoading, profileSaving, profileError, myFeedbacks, feedbackError, myReports, reportError, myAppeals, appealError, myModerationCases, moderationCaseError, refreshProgress, loadProfile, privacy, privacySaving, privacyError, savePrivacy, teacherConfirm, isTeacherRole, tcTeacherNo, tcDepartment, tcNote, tcBusy, tcError, submitTeacherConfirmation, appealCase, feedbackStatusLabels, caseStatusLabels, reportStatusLabels, appealStatusLabels, currentRole, currentRoute, profileTitle, availableRoles, saveProfile, onLogout, profileContentLinks, feedbackLabel, authStore } = useProfileViewModel()
 </script>
 
 <template>
@@ -157,8 +157,37 @@ const { profileTabs, activeTab, setTab, savedItems, savedBusy, savedError, loadS
         <div v-show="activeTab === 'learning'" class="page-section">
           <div class="page-section-head">
             <div>
-              <h2>我的内容与活动</h2>
-              <p>当前为原型状态，真实账号内容需要后端数据接入。</p>
+              <h2>最近阅读</h2>
+              <p>仅本人可见。按账号保存最近打开的资料与段落位置，换设备登录后可继续阅读。</p>
+            </div>
+            <div class="page-actions">
+              <button class="mini-btn" :disabled="readingBusy" @click="loadReading">刷新</button>
+              <button v-if="readingItems.length" class="mini-btn" :disabled="readingBusy" @click="clearReading">清空历史</button>
+            </div>
+          </div>
+          <p v-if="readingError" class="auth-case-note mt-12">最近阅读读取失败：{{ readingError }}</p>
+          <p v-else-if="!readingBusy && !readingItems.length" class="auth-case-note mt-12">还没有阅读记录。打开任意资料后会自动记录，可随时关闭或清空。</p>
+          <div v-else class="page-list mt-12">
+            <div v-for="item in readingItems" :key="item.resource_id" class="page-list-row">
+              <div class="page-list-content">
+                <strong>{{ item.title }}</strong>
+                <p>{{ item.summary || '暂无摘要' }}</p>
+                <small>
+                  上次读到第 {{ (item.paragraph || 0) + 1 }} 段 · {{ (item.updated_at || '').slice(0, 10) }}
+                  <template v-if="item.version_changed"> · 已更新版本，重开回到开头</template>
+                </small>
+              </div>
+              <button class="mini-btn" @click="readResource(item.resource_id, $event)">
+                {{ item.version_changed ? '重新阅读' : '继续阅读' }}
+              </button>
+              <button class="mini-btn" @click="removeReading(item.resource_id)">移除</button>
+            </div>
+          </div>
+
+          <div class="page-section-head mt-18">
+            <div>
+              <h2>学习入口</h2>
+              <p>收藏、作品、小组与学习规划的统一入口。</p>
             </div>
           </div>
           <div class="page-card-grid">
@@ -197,7 +226,7 @@ const { profileTabs, activeTab, setTab, savedItems, savedBusy, savedError, loadS
           <div class="page-section-head">
             <div>
               <h2>我的作品</h2>
-              <p>本人提交的内容与当前状态；笔记的工作稿与已发布版本在学习笔记页编辑查看。</p>
+              <p>本人提交的内容与当前状态；点开笔记进入独立编辑页修改工作稿，读者仍看到已发布版本。</p>
             </div>
             <button class="mini-btn" :disabled="worksLoading" @click="loadWorks">刷新作品</button>
           </div>
@@ -210,7 +239,8 @@ const { profileTabs, activeTab, setTab, savedItems, savedBusy, savedError, loadS
                 <p>{{ w.summary || '暂无摘要' }}</p>
                 <small>{{ workTypeLabels[w.resource_type] || w.resource_type }} · {{ workStatusLabels[w.status] || w.status }}</small>
               </div>
-              <button v-if="w.resource_type === 'platform_note'" class="mini-btn" @click="goNotesMine">去笔记页编辑</button>
+              <RouterLink v-if="w.resource_type === 'platform_note'" class="mini-btn" :to="{ name: 'noteEdit', params: { id: w.resource_id } }">编辑笔记</RouterLink>
+              <button v-else class="mini-btn" @click="goNotesMine">查看内容</button>
             </div>
           </div>
         </div>

@@ -22,6 +22,11 @@ export const featureStore = reactive({
   join_policy_invite: DEV_DEFAULT,
   join_policy_course: DEV_DEFAULT,
   admin_ops: DEV_DEFAULT,
+  long_form_editor: DEV_DEFAULT,
+  reading_history: DEV_DEFAULT,
+  planner_generation: DEV_DEFAULT,
+  forum_discussion: DEV_DEFAULT,
+  related_recommendations: DEV_DEFAULT,
   agreement_version: '',
 })
 
@@ -35,6 +40,11 @@ const BOOLEAN_KEYS = [
   'join_policy_invite',
   'join_policy_course',
   'admin_ops',
+  'long_form_editor',
+  'reading_history',
+  'planner_generation',
+  'forum_discussion',
+  'related_recommendations',
 ]
 
 let pending = null

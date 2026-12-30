@@ -41,6 +41,20 @@ RESOURCE_TYPES = (
     "official_notice",
 )
 
+DEFAULT_CATEGORY_CODES = (
+    "programming",
+    "ai",
+    "hardware",
+    "practice",
+    "math",
+    "software",
+    "competition",
+    "other",
+)
+
+# 笔记正文格式：旧纯文本按原样显示；新内容可显式标为 markdown
+CONTENT_FORMATS = ("plain", "markdown")
+
 # 竞赛日期确定性（设计书 §0.3：必须区分正式日期 / 预计日期 / 往届参考）
 DATE_CERTAINTIES = (
     "official_confirmed",
@@ -48,6 +62,10 @@ DATE_CERTAINTIES = (
     "user_submitted_unverified",
     "unknown",
 )
+
+# 竞赛往届属性（与日期可信度分开，允许「往届参考 + 官方确认」并存）
+EDITION_STATUSES = ("current", "past", "unknown")
+REGISTRATION_STAGES = ("not_started", "open", "closed", "ended", "unknown")
 
 # 案例授权状态
 AUTHORIZATION_STATES = ("pending", "confirmed", "partial", "rejected")
@@ -112,6 +130,8 @@ class ResourceCreate(BaseModel):
     source_note: str | None = None
     url: str | None = None
     source_platform: str | None = None
+    # 笔记正文格式：plain（默认）/ markdown
+    content_format: str = "plain"
 
     # ── 竞赛（resource_competitions）──
     organizer: str | None = None
@@ -119,6 +139,8 @@ class ResourceCreate(BaseModel):
     registration_start: date | None = None
     registration_end: date | None = None
     date_certainty: str = "unknown"
+    edition_status: str = "unknown"
+    registration_stage: str = "unknown"
 
     # ── 案例（resource_project_cases）──
     project_goal: str | None = None
@@ -185,6 +207,36 @@ class ResourceCreate(BaseModel):
             )
         return v
 
+    @field_validator("edition_status")
+    @classmethod
+    def _check_edition_status(cls, v: str) -> str:
+        if v not in EDITION_STATUSES:
+            raise PydanticCustomError(
+                "invalid_edition_status",
+                "往届属性必须是：" + "、".join(EDITION_STATUSES),
+            )
+        return v
+
+    @field_validator("registration_stage")
+    @classmethod
+    def _check_registration_stage(cls, v: str) -> str:
+        if v not in REGISTRATION_STAGES:
+            raise PydanticCustomError(
+                "invalid_registration_stage",
+                "报名阶段必须是：" + "、".join(REGISTRATION_STAGES),
+            )
+        return v
+
+    @field_validator("content_format")
+    @classmethod
+    def _check_content_format(cls, v: str) -> str:
+        if v not in CONTENT_FORMATS:
+            raise PydanticCustomError(
+                "invalid_content_format",
+                "正文格式必须是：" + "、".join(CONTENT_FORMATS),
+            )
+        return v
+
     @field_validator("authorization_state")
     @classmethod
     def _check_authorization(cls, v: str) -> str:
@@ -209,6 +261,19 @@ class NoteUpdate(BaseModel):
     cover_title: str | None = Field(default=None, max_length=80)
     cover_template: str | None = Field(default=None, max_length=32)
     cover_url: str | None = Field(default=None, max_length=500)
+    content_format: str | None = Field(default=None, max_length=16)
+
+    @field_validator("content_format")
+    @classmethod
+    def _check_update_content_format(cls, v: str | None) -> str | None:
+        if v in (None, ""):
+            return None
+        if v not in CONTENT_FORMATS:
+            raise PydanticCustomError(
+                "invalid_content_format",
+                "正文格式必须是：" + "、".join(CONTENT_FORMATS),
+            )
+        return v
 
     @field_validator("cover_title")
     @classmethod
@@ -245,6 +310,9 @@ def list_resources(
     tag: str | None = None,
     q: str | None = Query(default=None, max_length=100, description="关键词（标题/标签/摘要/正文）"),
     category: str | None = Query(default=None, max_length=64, description="分类码"),
+    edition: str | None = Query(default=None, max_length=16, description="竞赛往届属性"),
+    stage: str | None = Query(default=None, max_length=16, description="竞赛报名阶段"),
+    certainty: str | None = Query(default=None, max_length=32, description="竞赛日期可信度"),
     sort: str = Query("updated", pattern="^(updated|relevance|published)$"),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
@@ -272,6 +340,9 @@ def list_resources(
             q=q,
             category=category,
             sort=sort,
+            edition=edition,
+            stage=stage,
+            certainty=certainty,
         )
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -328,6 +399,36 @@ def unsave_resource(resource_id: str, ctx: RequiredUser, db: DbSession) -> dict[
     return {"resource_id": resource_id, "saved": False}
 
 
+@router.get("/{resource_id}/draft")
+def get_note_working_draft(
+    resource_id: str, ctx: RequiredUser, db: DbSession
+) -> dict[str, Any]:
+    """作者读取自己笔记的当前工作稿（含未送审修订）；读者详情不经过这里。"""
+    from app.models.resources import Resource
+
+    resource = db.get(Resource, resource_id)
+    if resource is None or resource.author_id != ctx.user_id or resource.resource_type != "platform_note":
+        raise HTTPException(status_code=404, detail="笔记不存在")
+    card = svc.build_resource_card(db, ctx, resource)
+    work = note_version_service.current_work_version(db, resource)
+    if work is not None:
+        card = note_version_service.overlay_card(card, work)
+    return card
+
+
+@router.get("/{resource_id}/related")
+def related_to_resource(
+    resource_id: str,
+    ctx: CurrentUser,
+    db: DbSession,
+    limit: int = Query(4, ge=1, le=12),
+) -> dict[str, Any]:
+    """相关推荐：同一分类或共同标签的已授权条目，排除自身与重复项。"""
+    resource = svc.require_visible_resource(db, ctx, resource_id)
+    items = svc.related_resources(db, ctx, resource, limit=limit)
+    return {"resource_id": resource_id, "total": len(items), "items": items}
+
+
 @router.get("/{resource_id}")
 def get_resource(resource_id: str, ctx: CurrentUser, db: DbSession) -> dict[str, Any]:
     """资源详情。无权访问时返回 404（不泄露资源是否存在）。"""
@@ -372,6 +473,9 @@ def update_note(
     ]
     new_version = resource.version + 1
     has_published = bool(resource.published_version)
+    current_format = (
+        (resource.note.content_format if resource.note is not None else None) or "plain"
+    )
 
     if not has_published:
         # 还没发布过：主表就是工作稿，保持原有「编辑即回到草稿」的行为
@@ -394,10 +498,16 @@ def update_note(
         resource.ft_search_text = (
             f"{resource.title} {resource.summary} {' '.join(tags_names)}"
         )
+        note_format = payload.content_format or (resource.note.content_format if resource.note is not None else "plain")
         if resource.note is None:
-            db.add(ResourceNote(resource_id=resource.id, body=payload.body))
+            db.add(
+                ResourceNote(
+                    resource_id=resource.id, body=payload.body, content_format=note_format
+                )
+            )
         else:
             resource.note.body = payload.body
+            resource.note.content_format = note_format
 
         if payload.tags is not None:
             db.query(ResourceTag).filter(ResourceTag.resource_id == resource.id).delete()
@@ -419,7 +529,7 @@ def update_note(
             cover_title=resource.cover_title, cover_template=resource.cover_template,
             cover_url=resource.cover_url, visibility=resource.visibility,
             license_code=resource.license_code, source_note=resource.source_note,
-            tags=tags_names, state="draft",
+            tags=tags_names, state="draft", content_format=note_format,
         )
         db.commit()
         db.refresh(resource)
@@ -427,6 +537,9 @@ def update_note(
 
     # 已发布过：保存只写工作稿 —— 标题/正文/封面/标签不动主表，读者仍看到已发布版本。
     work = note_version_service.current_work_version(db, resource)
+    note_format = payload.content_format or (
+        (work.content_format if work is not None else None) or current_format
+    )
     cover_title = resource.cover_title
     cover_template = resource.cover_template
     cover_url = resource.cover_url
@@ -459,6 +572,7 @@ def update_note(
         cover_title=cover_title, cover_template=cover_template, cover_url=cover_url,
         visibility=payload.visibility, license_code=payload.license_code,
         source_note=payload.source_note, tags=tags_names, state="draft",
+        content_format=note_format,
     )
     db.commit()
     db.refresh(resource)
@@ -535,8 +649,15 @@ def create_resource(
         raise HTTPException(status_code=422, detail="请填写标题和正文，正文不得超过 15000 字")
     if payload.category_id:
         category = db.get(Category, payload.category_id)
-        # 历史客户端可能仍发送尚未迁移到 categories 表的稳定分类码；
-        # 只拦截平台已明确停用的记录，未知旧码保持兼容。
+        # 统一分类来自受控词表（DEFAULT_CATEGORY_CODES）；历史客户端仍可能发送
+        # 尚未迁移到 categories 表的稳定旧码（cat_…），保持兼容不拦；
+        # 平台已明确停用的记录与其他未知值一律拒绝。
+        if category is None and payload.category_id not in DEFAULT_CATEGORY_CODES:
+            if not payload.category_id.startswith("cat_"):
+                raise HTTPException(
+                    status_code=422,
+                    detail="分类必须是：" + "、".join(DEFAULT_CATEGORY_CODES),
+                )
         if category is not None and category.status != "active":
             raise HTTPException(status_code=422, detail="资源分类已停用")
 
@@ -575,7 +696,13 @@ def create_resource(
     #     在数据库层面根本不存在，卡片上永远不显示
     #   - 竞赛的 url 被塞进外链表、案例的 body 被塞进笔记表 —— 串表了
     if payload.resource_type == "platform_note":
-        db.add(ResourceNote(resource_id=resource.id, body=payload.body))
+        db.add(
+            ResourceNote(
+                resource_id=resource.id,
+                body=payload.body,
+                content_format=payload.content_format,
+            )
+        )
 
     elif payload.resource_type == "external_resource":
         db.add(
@@ -596,6 +723,8 @@ def create_resource(
                 registration_start=payload.registration_start,
                 registration_end=payload.registration_end,
                 date_certainty=payload.date_certainty,
+                edition_status=payload.edition_status,
+                registration_stage=payload.registration_stage,
                 categories=payload.category_id,
             )
         )
@@ -646,6 +775,7 @@ def create_resource(
             resource,
             body=payload.body,
             tags=[t.strip() for t in payload.tags if t and t.strip()],
+            content_format=payload.content_format,
         )
     db.commit()
     db.refresh(resource)

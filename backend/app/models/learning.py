@@ -209,6 +209,8 @@ class LearningGoal(Base):
     target_outcomes: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
     target_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     weekly_available_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # 计划周数（4 / 8 / 12）：周预算 = 周数 × 每周分钟数（批次 5）
+    duration_weeks: Mapped[int | None] = mapped_column(Integer, nullable=True)
     current_level: Mapped[str | None] = mapped_column(String(64), nullable=True)
     constraints: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="active")
@@ -391,4 +393,23 @@ class LearningActivity(Base):
     task_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     activity_type: Mapped[str] = mapped_column(String(32), nullable=False)
     detail: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.now)
+
+
+class PlanConfirmRequest(Base):
+    """学习计划确认幂等记录（批次 5）。
+
+    同一请求标识重复确认（网络重试/双击）只落一份计划：先查本表，已存在则返回
+    原计划；新建时与目标、计划、阶段、任务同一事务提交，失败全部回滚。
+    """
+
+    __tablename__ = "learning_plan_confirm_requests"
+
+    request_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    plan_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("learning_plans.id", ondelete="CASCADE"), nullable=False
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.now)

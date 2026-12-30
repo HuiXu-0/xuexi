@@ -16,6 +16,8 @@ const searchState = reactive({
   source: 'idle',
   /** 正在请求后端 */
   loading: false,
+  /** 深度搜索进行中（保留已有普通结果） */
+  deepLoading: false,
   /** 后端返回的提示（降级说明、无结果建议等） */
   warnings: [],
   /** 后端 envelope 的 status */
@@ -35,6 +37,14 @@ const backendTypeToUi = {
   forum_post: 'post',
 }
 
+/** 前端 UI type → 后端 resource_type（搜索筛选） */
+export const uiTypeToBackend = {
+  note: 'platform_note',
+  case: 'project_case',
+  resource: 'external_resource',
+  competition: 'competition',
+}
+
 /** 类型 → 目标路由 */
 const routeByType = {
   note: 'notes',
@@ -47,66 +57,90 @@ const routeByType = {
 
 let revision = 0
 
+/**
+ * 调用搜索 Agent。
+ * options.deep：深度搜索（模型参与意图理解），进行中保留已有普通结果，
+ * 失败时如实说明并保留普通结果，不把界面清空。
+ * options.types：资源类型筛选（UI 值数组，如 ['note','case']）。
+ */
 export async function runSearch(query, options = {}) {
-  const q = query.trim().toLowerCase()
-  searchState.query = query
+  const raw = String(query || '')
+  const q = raw.trim().toLowerCase()
+  const types = Array.isArray(options.types) ? options.types.filter((t) => uiTypeToBackend[t]) : []
+  const deep = !!options.deep
+
   if (!q) {
     clearSearch()
     return
   }
 
   const request = ++revision
+  const keepExisting =
+    deep && searchState.results.length > 0 && searchState.query === raw && searchState.source === 'remote'
+
+  searchState.query = raw
   searchState.loading = true
-  searchState.active = true
-  searchState.results = []
-  searchState.suggestions = []
-  searchState.title = '正在检索…'
-  searchState.count = 0
-  searchState.warnings = []
-  searchState.error = ''
+  searchState.deepLoading = deep
+  if (!keepExisting) {
+    searchState.results = []
+    searchState.suggestions = []
+    searchState.active = true
+    searchState.title = '正在检索…'
+    searchState.count = 0
+    searchState.error = ''
+  }
+  searchState.warnings = keepExisting ? searchState.warnings : []
 
   try {
     const envelope = await agentRequest('search', {
-      query,
+      query: raw,
       limit: 20,
-      mode: options.deep ? 'llm' : 'fast',
+      mode: deep ? 'llm' : 'fast',
+      resource_types: types.map((t) => uiTypeToBackend[t]),
     })
-    if (request === revision) applyRemoteResults(envelope, query)
+    if (request === revision) applyRemoteResults(envelope, raw)
   } catch (err) {
     if (request !== revision) return
-    searchState.source = 'error'
-    searchState.agentStatus = AGENT_STATUS.SAFE_FALLBACK
-    searchState.title = '搜索暂时不可用'
-    searchState.error = err?.message || '无法读取平台内容'
+    const message = err?.message || '无法读取平台内容'
+    if (keepExisting) {
+      // 深度搜索失败：保留普通结果并说明降级
+      searchState.warnings = [...searchState.warnings, `深度搜索暂不可用，已保留普通结果（${message}）。`]
+      searchState.agentStatus = AGENT_STATUS.SAFE_FALLBACK
+      searchState.error = ''
+    } else {
+      searchState.source = 'error'
+      searchState.agentStatus = AGENT_STATUS.SAFE_FALLBACK
+      searchState.title = '搜索暂时不可用'
+      searchState.error = message
+      searchState.active = true
+    }
   } finally {
-    if (request === revision) searchState.loading = false
+    if (request === revision) {
+      searchState.loading = false
+      searchState.deepLoading = false
+    }
   }
 }
 
 /** 深度搜索：让模型参与意图理解。 */
-export function runDeepSearch(query) {
-  return runSearch(query, { deep: true })
+export function runDeepSearch(query, options = {}) {
+  return runSearch(query, { ...options, deep: true })
 }
 
-/** 后端返回的结果 → 前端展示形状 */
-function applyRemoteResults(envelope, query) {
+/** 后端返回结果 → 前端展示形状（首页预览、全局面板、完整结果页共用） */
+export function mapEnvelopeItems(envelope) {
   const groups = envelope?.data?.groups || []
   const items = groups.flatMap((g) => g.items || [])
-
-  searchState.source = 'remote'
-  searchState.agentStatus = envelope?.status || ''
-  searchState.warnings = envelope?.warnings || []
-  searchState.title = `“${query}” 的搜索结果`
-  searchState.count = items.length
-  searchState.results = items.map((it) => {
+  return items.map((it) => {
     const uiType = backendTypeToUi[it.resource_type] || 'note'
     return {
       heading: it.title || '',
       desc: it.summary || '',
       type: uiType,
+      backendType: it.resource_type,
       typeLabel: typeLabels[uiType] || '学习内容',
       tags: it.tags || [],
-      author: it.author_id ? `作者 ${it.author_id}` : it.source_note || '平台整理',
+      author: it.author_name || (it.source_note ? it.source_note : it.author_id ? '作者未公开' : '平台整理'),
       updatedAt: (it.updated_at || '').slice(0, 10) || '近期更新',
       scope: it.visibility || 'public',
       scopeLabel: (visibilityMeta(it.visibility || 'public') || {}).label || '公开',
@@ -114,8 +148,24 @@ function applyRemoteResults(envelope, query) {
       score: it.score ?? 0,
       channels: it.matched_channels || {},
       resourceId: it.resource_id,
+      categoryId: it.category_id || '',
+      coverTitle: it.cover_title || '',
+      coverTemplate: it.cover_template || '',
+      coverUrl: it.cover_url || '',
     }
   })
+}
+
+/** 后端返回的结果 → 前端展示形状 */
+function applyRemoteResults(envelope, query) {
+  const items = mapEnvelopeItems(envelope)
+
+  searchState.source = 'remote'
+  searchState.agentStatus = envelope?.status || ''
+  searchState.warnings = envelope?.warnings || []
+  searchState.title = `“${query}” 的搜索结果`
+  searchState.count = items.length
+  searchState.results = items
   searchState.suggestions = items.length
     ? []
     : (envelope?.data?.coverage?.missing_types || []).map((t) => ({
@@ -135,6 +185,7 @@ export function clearSearch() {
   searchState.suggestions = []
   searchState.source = 'idle'
   searchState.loading = false
+  searchState.deepLoading = false
   searchState.warnings = []
   searchState.agentStatus = ''
   searchState.error = ''

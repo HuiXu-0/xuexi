@@ -9,10 +9,12 @@ import { ref, computed, nextTick, watch, onMounted, onBeforeUnmount } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import { roleMeta } from '../../models/data/dict.js'
 import { authStore, currentNav, signOut } from '../../models/stores/auth.js'
+import { featureStore } from '../../models/stores/features.js'
 import { showToast } from '../../composables/useToast.js'
 import { useTheme, toggleTheme } from '../../composables/useTheme.js'
 import { apiFetch } from '../../models/services/api.js'
 import { resolveNotificationTarget } from '../../models/services/navigationTargets.js'
+import { openGlobalSearch } from '../../composables/useGlobalSearch.js'
 
 export function useSiteHeaderViewModel() {
   const route = useRoute()
@@ -122,6 +124,9 @@ export function useSiteHeaderViewModel() {
     if (item.requires === 'canReview') {
       return authStore.role === 'admin' || authStore.canReview
     }
+    if (item.requires === 'planner_generation') {
+      return featureStore.planner_generation !== false
+    }
     return true
   }
 
@@ -195,13 +200,22 @@ export function useSiteHeaderViewModel() {
   })
 
   function goHome() {
+    // 工作区回对应工作台，社区（及学生端）回首页（计划 §3.1）
+    if (authStore.role === 'admin' && String(route.name || '').startsWith('admin')) {
+      router.push({ name: 'admin' })
+      return
+    }
+    if (authStore.role === 'teacher' && String(route.name || '').startsWith('teacher')) {
+      router.push({ name: 'teacher' })
+      return
+    }
     router.push({ name: 'home' })
   }
 
   function headerSearch() {
     navOpen.value = false
-    if (route.name === 'home') document.getElementById('globalSearch')?.focus()
-    else router.push({ name: 'home', hash: '#globalSearch' })
+    // 统一搜索面板：复用当前路由，不把用户从所在栏目带走
+    openGlobalSearch()
   }
 
   function onThemeToggle() {

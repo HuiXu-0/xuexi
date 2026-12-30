@@ -41,6 +41,7 @@ KIND_LABELS: dict[str, str] = {
     "report_result": "举报结果",
     "authorization_remind": "展示范围提醒",
     "teacher_confirmation": "教师资格确认",
+    "forum_reply": "帖子回复",
 }
 
 

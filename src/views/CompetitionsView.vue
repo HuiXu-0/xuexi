@@ -3,7 +3,7 @@ import AppIcon from '../components/AppIcon.vue'
 import EmptyState from '../components/EmptyState.vue'
 import { useCompetitionsViewModel } from '../viewmodels/views/CompetitionsViewModel.js'
 
-const { localMode, category, status, query, listError, listLoading, loadList, visible, resetFilter, openCreateCompetition, readResource, competitionFilters, competitionStatusOptions, competitionChecklist } = useCompetitionsViewModel()
+const { localMode, category, status, stage, certainty, query, listError, listLoading, hasMore, loadMore, loadList, visible, resetFilter, openCreateCompetition, readResource, competitionFilters, competitionStatusOptions, competitionStageOptions, competitionCertaintyOptions, competitionChecklist } = useCompetitionsViewModel()
 </script>
 
 <template>
@@ -44,9 +44,17 @@ const { localMode, category, status, query, listError, listLoading, loadList, vi
         </button>
       </div>
       <div class="page-toolbar-right">
-        <label class="sr-only" for="competitionStatusFilter">竞赛状态筛选</label>
+        <label class="sr-only" for="competitionStatusFilter">往届属性筛选</label>
         <select id="competitionStatusFilter" v-model="status" class="page-select">
           <option v-for="o in competitionStatusOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
+        </select>
+        <label class="sr-only" for="competitionStageFilter">报名阶段筛选</label>
+        <select id="competitionStageFilter" v-model="stage" class="page-select">
+          <option v-for="o in competitionStageOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
+        </select>
+        <label class="sr-only" for="competitionCertaintyFilter">日期可信度筛选</label>
+        <select id="competitionCertaintyFilter" v-model="certainty" class="page-select">
+          <option v-for="o in competitionCertaintyOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
         </select>
       </div>
     </div>
@@ -77,12 +85,17 @@ const { localMode, category, status, query, listError, listLoading, loadList, vi
               <span class="comp-fact"><AppIcon name="i-external" />来源：{{ c.source }}</span>
               <span class="comp-fact">{{ c.meta }}</span>
             </div>
+            <div class="tag-row">
+              <span class="page-badge" :class="c.statusClass">{{ c.editionLabel }}</span>
+              <span class="page-badge">{{ c.registrationStageLabel }}</span>
+              <span class="page-badge">{{ c.certaintyLabel }}</span>
+            </div>
           </div>
           <div class="comp-row-side">
-            <span class="page-badge" :class="c.statusClass">{{ c.statusLabel }}</span>
             <button class="open-card" @click="readResource(c.resourceId, $event)">查看详情</button>
           </div>
         </div>
+        <button v-if="hasMore && !listLoading" class="outline-btn w-full justify-center mt-12" @click="loadMore">加载更多竞赛线索</button>
         <EmptyState
           v-if="!listError && !listLoading && !visible.length"
           icon="i-trophy"

@@ -131,6 +131,8 @@ class ResourceNote(Base):
         String(64), ForeignKey("resources.id", ondelete="CASCADE"), primary_key=True
     )
     body: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # 正文格式：plain（旧纯文本，按原样显示）/ markdown（长文编辑，安全渲染）
+    content_format: Mapped[str] = mapped_column(String(16), nullable=False, default="plain")
 
     resource: Mapped["Resource"] = relationship(back_populates="note")
 
@@ -155,6 +157,7 @@ class ResourceNoteVersion(Base):
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     body: Mapped[str] = mapped_column(Text, nullable=False)
+    content_format: Mapped[str] = mapped_column(String(16), nullable=False, default="plain")
     cover_title: Mapped[str | None] = mapped_column(String(80), nullable=True)
     cover_template: Mapped[str | None] = mapped_column(String(32), nullable=True)
     cover_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
@@ -225,6 +228,10 @@ class ResourceCompetition(Base):
     # date_certainty：official_confirmed / estimated_from_previous_year /
     #                 user_submitted_unverified / unknown
     date_certainty: Mapped[str] = mapped_column(String(32), nullable=False, default="unknown")
+    # 往届属性：current（当届）/ past（往届参考）/ unknown（待确认）
+    edition_status: Mapped[str] = mapped_column(String(16), nullable=False, default="unknown")
+    # 报名阶段：not_started / open / closed / ended / unknown
+    registration_stage: Mapped[str] = mapped_column(String(16), nullable=False, default="unknown")
     categories: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     resource: Mapped["Resource"] = relationship(back_populates="competition")
@@ -307,6 +314,10 @@ class ForumPost(Base):
     body: Mapped[str] = mapped_column(Text, nullable=False, default="")
     kind: Mapped[str | None] = mapped_column(String(32), nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="published")
+    # 内容版本号：回复/审核快照按版本核对
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    # 问题求助帖是否已解决（仅楼主或本组管理者可标记）
+    resolved: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.now)
 
 
@@ -416,3 +427,28 @@ class ResourceFavorite(Base):
         String(64), ForeignKey("resources.id", ondelete="CASCADE"), primary_key=True
     )
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.now)
+
+
+class ReadingHistory(Base):
+    """本人最近阅读记录（批次 5 · 续读）。
+
+    仅本人可见；按账号 + 资源保存最近一次打开版本、段落位置与时间。
+    资源撤权/撤回后接口不再返回受限标题。清除历史不影响收藏与任务。
+    """
+
+    __tablename__ = "reading_history"
+    __table_args__ = (Index("ix_reading_history_user_time", "user_id", "updated_at"),)
+
+    user_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    resource_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("resources.id", ondelete="CASCADE"), primary_key=True
+    )
+    version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    paragraph: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    progress: Mapped[float] = mapped_column(nullable=False, default=0)
+    opened_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=datetime.now, onupdate=datetime.now
+    )

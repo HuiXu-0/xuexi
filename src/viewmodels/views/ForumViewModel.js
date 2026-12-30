@@ -31,6 +31,8 @@ export function useForumViewModel() {
   const router = useRouter()
 
   const localMode = computed(() => featureStore.forum_posting)
+  // 讨论写入（发帖/回复/解决标记）需环境开放 + 分项开关同时打开
+  const discussionEnabled = computed(() => featureStore.forum_posting && featureStore.forum_discussion)
 
   /** 我的小组 / 发现小组 两个视图 */
   const viewMode = ref('mine')
@@ -394,8 +396,114 @@ export function useForumViewModel() {
     openCreateForm('post', { post: buildPostSchema() }, event)
   }
 
+  /* ── 帖子详情 / 回复 / 解决标记（批次 5） ── */
+  const activePost = ref(null)
+  const postDetailLoading = ref(false)
+  const postDetailError = ref('')
+  const replyBody = ref('')
+  const replying = ref(false)
+  const resolving = ref(false)
+
+  async function loadPostDetail(postId, { silent = false } = {}) {
+    if (!postId) return
+    if (!silent) postDetailError.value = ''
+    postDetailLoading.value = true
+    try {
+      activePost.value = await apiFetch(`/api/forum/posts/${encodeURIComponent(postId)}`)
+    } catch (err) {
+      activePost.value = null
+      postDetailError.value = [403, 404].includes(err?.status)
+        ? '这条讨论当前不可查看（可能已撤回或你已不在该小组）。'
+        : err?.message || '讨论读取失败'
+    } finally {
+      postDetailLoading.value = false
+    }
+  }
+
+  function openPost(post) {
+    const id = post?.postId || post?.post_id || post
+    if (!id) return
+    const query = { ...route.query, post: id }
+    router.replace({ path: route.path, query })
+    loadPostDetail(id)
+  }
+
+  function closePost() {
+    activePost.value = null
+    replyBody.value = ''
+    postDetailError.value = ''
+    const query = { ...route.query }
+    delete query.post
+    router.replace({ path: route.path, query })
+  }
+
+  async function submitReply() {
+    if (!activePost.value?.post_id || replying.value) return
+    const body = replyBody.value.trim()
+    if (!body) {
+      showToast('先写下回复内容。')
+      return
+    }
+    replying.value = true
+    try {
+      await apiFetch(`/api/forum/posts/${encodeURIComponent(activePost.value.post_id)}/replies`, {
+        method: 'POST',
+        body: { body },
+      })
+      replyBody.value = ''
+      await loadPostDetail(activePost.value.post_id, { silent: true })
+      await loadPosts()
+      showToast('回复已发布。')
+    } catch (err) {
+      showToast(err?.message || '回复失败（试点期间可能暂未开放写入）。')
+    } finally {
+      replying.value = false
+    }
+  }
+
+  async function toggleResolved() {
+    if (!activePost.value?.post_id || resolving.value) return
+    resolving.value = true
+    try {
+      const next = !activePost.value.resolved
+      await apiFetch(`/api/forum/posts/${encodeURIComponent(activePost.value.post_id)}/resolve`, {
+        method: 'POST',
+        body: { resolved: next },
+      })
+      await loadPostDetail(activePost.value.post_id, { silent: true })
+      showToast(next ? '已标记为已解决。' : '已还原为未解决。')
+    } catch (err) {
+      showToast(err?.message || '操作失败')
+    } finally {
+      resolving.value = false
+    }
+  }
+
+  watch(
+    () => route.query.post,
+    (postId) => {
+      if (typeof postId === 'string' && postId) {
+        if (activePost.value?.post_id !== postId) loadPostDetail(postId)
+      } else if (activePost.value) {
+        activePost.value = null
+      }
+    },
+    { immediate: true },
+  )
+
   return {
     localMode,
+    discussionEnabled,
+    activePost,
+    postDetailLoading,
+    postDetailError,
+    replyBody,
+    replying,
+    resolving,
+    openPost,
+    closePost,
+    submitReply,
+    toggleResolved,
     viewMode,
     mineRelation,
     mineRelations,

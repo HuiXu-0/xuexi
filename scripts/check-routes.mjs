@@ -59,16 +59,26 @@ for (const r of routeNames) {
   }
 }
 
-/* 4. 同一路由被多个导航子项引用 → 下拉菜单会同时高亮多项 */
-const navChildren = [...dict.matchAll(/children:\s*\[([^\]]+)\]/g)].flatMap((m) =>
-  [...m[1].matchAll(/route:\s*'([a-zA-Z]+)'/g)].map((x) => x[1])
-)
-const counts = {}
-for (const r of navChildren) counts[r] = (counts[r] || 0) + 1
-for (const [r, n] of Object.entries(counts)) {
-  if (n > 1) {
-    console.log(`  ✗ 导航子项里有 ${n} 项指向同一路由 ${r} —— 下拉菜单会同时高亮`)
-    bad++
+/* 4. 同一个角色的导航里，同一路由被多个导航子项引用 → 下拉菜单会同时高亮多项。
+ *    不同角色（学生 / 教师 / 管理员）各自有「资料库 / 小组」入口是正常的，按角色分别统计。 */
+const navStart = dict.indexOf('export const navByRole')
+const navBlock = navStart >= 0 ? dict.slice(navStart) : ''
+for (const role of ['student', 'teacher', 'admin']) {
+  const startIdx = navBlock.indexOf(`\n  ${role}: [`)
+  if (startIdx < 0) continue
+  const after = navBlock.slice(startIdx + 3)
+  const nextIdx = after.search(/\n  [a-z]+: \[/)
+  const segment = nextIdx < 0 ? after : after.slice(0, nextIdx)
+  const routes = [...segment.matchAll(/children:\s*\[([^\]]+)\]/g)].flatMap((m) =>
+    [...m[1].matchAll(/route:\s*'([a-zA-Z]+)'/g)].map((x) => x[1])
+  )
+  const counts = {}
+  for (const r of routes) counts[r] = (counts[r] || 0) + 1
+  for (const [r, n] of Object.entries(counts)) {
+    if (n > 1) {
+      console.log(`  ✗ ${role} 导航子项里有 ${n} 项指向同一路由 ${r} —— 下拉菜单会同时高亮`)
+      bad++
+    }
   }
 }
 

@@ -15,6 +15,7 @@ import { authStore, signOut, syncProfileName } from '../../models/stores/auth.js
 import { showToast } from '../../composables/useToast.js'
 import { useApiList } from '../../composables/useApiList.js'
 import { feedbackBus } from '../../models/stores/feedbackBus.js'
+import { featureStore } from '../../models/stores/features.js'
 import { apiFetch } from '../../models/services/api.js'
 import { useSavedResources } from '../../composables/useSavedResources.js'
 import { readResource } from '../shared/resourceActions.js'
@@ -258,8 +259,52 @@ export function useProfileViewModel() {
     }
   }
 
+  /* ── 最近阅读（批次 5）：仅本人可见，可逐条移除或清空；不影响收藏与任务 ── */
+  const readingItems = ref([])
+  const readingBusy = ref(false)
+  const readingError = ref('')
+
+  async function loadReading() {
+    if (!authStore.loggedIn || featureStore.reading_history === false) {
+      readingItems.value = []
+      return
+    }
+    readingBusy.value = true
+    readingError.value = ''
+    try {
+      const data = await apiFetch('/api/reading-history?limit=12', { timeout: 4000 })
+      readingItems.value = Array.isArray(data?.items) ? data.items : []
+    } catch (err) {
+      readingError.value = ''
+      readingItems.value = []
+      if (err?.status !== 403) readingError.value = err?.message || '最近阅读读取失败'
+    } finally {
+      readingBusy.value = false
+    }
+  }
+
+  async function removeReading(resourceId) {
+    try {
+      await apiFetch(`/api/reading-history/${encodeURIComponent(resourceId)}`, { method: 'DELETE' })
+      readingItems.value = readingItems.value.filter((i) => i.resource_id !== resourceId)
+    } catch (err) {
+      showToast(err?.message || '移除失败')
+    }
+  }
+
+  async function clearReading() {
+    if (typeof window !== 'undefined' && !window.confirm('清空最近阅读记录？收藏和学习任务不受影响。')) return
+    try {
+      await apiFetch('/api/reading-history', { method: 'DELETE' })
+      readingItems.value = []
+      showToast('已清空最近阅读记录。')
+    } catch (err) {
+      showToast(err?.message || '清空失败')
+    }
+  }
+
   function goNotesMine() {
-    router.push({ path: '/notes', hash: '#mine' })
+    router.push({ path: '/notes', hash: '#library' })
   }
 
   onMounted(() => {
@@ -269,6 +314,7 @@ export function useProfileViewModel() {
     loadTeacherConfirmation()
     loadSaved()
     loadWorks()
+    loadReading()
   })
   watch(() => feedbackBus.dataVersion, refreshProgress)
 
@@ -429,6 +475,12 @@ export function useProfileViewModel() {
     availableRoles,
     saveProfile,
     onLogout,
+    readingItems,
+    readingBusy,
+    readingError,
+    loadReading,
+    removeReading,
+    clearReading,
     profileContentLinks,
     feedbackLabel,
     authStore,

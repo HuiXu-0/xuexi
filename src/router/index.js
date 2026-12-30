@@ -26,6 +26,8 @@ const routes = [
       { path: '', name: 'home', component: () => import('../views/HomeView.vue') },
       { path: 'forum', name: 'forum', component: () => import('../views/ForumView.vue') },
       { path: 'notes', name: 'notes', component: () => import('../views/NotesView.vue') },
+      { path: 'notes/new', name: 'noteCreate', component: () => import('../views/NoteEditorView.vue') },
+      { path: 'notes/:id/edit', name: 'noteEdit', component: () => import('../views/NoteEditorView.vue') },
       { path: 'competitions', name: 'competitions', component: () => import('../views/CompetitionsView.vue') },
       { path: 'resources', name: 'resources', component: () => import('../views/ResourcesView.vue') },
       { path: 'cases', name: 'cases', component: () => import('../views/CasesView.vue') },
@@ -118,7 +120,8 @@ const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes,
   scrollBehavior(to, from, savedPosition) {
-    if (to.path === from.path && (to.query.read || from.query.read)) return false
+    // 同一路由内的查询变化（筛选、搜索、帖子详情、阅读器）不重置滚动位置
+    if (to.path === from.path) return false
     if (savedPosition) return savedPosition
     if (to.hash) return { el: to.hash, behavior: 'smooth' }
     return { top: 0, behavior: 'smooth' }

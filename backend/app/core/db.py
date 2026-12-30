@@ -63,6 +63,13 @@ COLUMN_ADDITIONS: list[tuple[str, str, str]] = [
     ("resources", "cover_template", "VARCHAR(32) NULL"),
     ("resources", "cover_url", "VARCHAR(500) NULL"),
     ("resources", "published_version", "INT NULL"),
+    ("resource_notes", "content_format", "VARCHAR(16) NOT NULL DEFAULT 'plain'"),
+    ("resource_note_versions", "content_format", "VARCHAR(16) NOT NULL DEFAULT 'plain'"),
+    ("resource_competitions", "edition_status", "VARCHAR(16) NOT NULL DEFAULT 'unknown'"),
+    ("resource_competitions", "registration_stage", "VARCHAR(16) NOT NULL DEFAULT 'unknown'"),
+    ("forum_posts", "version", "INT NOT NULL DEFAULT 1"),
+    ("forum_posts", "resolved", "TINYINT(1) NOT NULL DEFAULT 0"),
+    ("learning_goals", "duration_weeks", "INT NULL"),
 ]
 
 
@@ -227,6 +234,31 @@ def ensure_columns(db: Session) -> list[str]:
         "PRIMARY KEY (id), "
         "UNIQUE KEY uq_user_agreement_version (user_id, version), "
         "CONSTRAINT fk_user_agreements_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
+        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+        # 本人最近阅读记录（批次 5 · 续读）：旧库随启动自动补建
+        "CREATE TABLE IF NOT EXISTS reading_history ("
+        "user_id VARCHAR(64) NOT NULL, "
+        "resource_id VARCHAR(64) NOT NULL, "
+        "version INT NULL, "
+        "paragraph INT NOT NULL DEFAULT 0, "
+        "progress DOUBLE NOT NULL DEFAULT 0, "
+        "opened_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+        "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, "
+        "PRIMARY KEY (user_id, resource_id), "
+        "KEY ix_reading_history_user_time (user_id, updated_at), "
+        "CONSTRAINT fk_reading_history_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE, "
+        "CONSTRAINT fk_reading_history_resource FOREIGN KEY (resource_id) REFERENCES resources(id) ON DELETE CASCADE"
+        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+        # 学习计划确认幂等记录（批次 5）
+        "CREATE TABLE IF NOT EXISTS learning_plan_confirm_requests ("
+        "request_id VARCHAR(64) NOT NULL, "
+        "user_id VARCHAR(64) NOT NULL, "
+        "plan_id VARCHAR(64) NOT NULL, "
+        "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+        "PRIMARY KEY (request_id), "
+        "KEY ix_plan_confirm_user (user_id), "
+        "CONSTRAINT fk_plan_confirm_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE, "
+        "CONSTRAINT fk_plan_confirm_plan FOREIGN KEY (plan_id) REFERENCES learning_plans(id) ON DELETE CASCADE"
         ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
     ):
         db.execute(text(ddl))
