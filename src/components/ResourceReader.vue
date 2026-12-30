@@ -5,7 +5,7 @@ import { useResourceReaderViewModel } from '../viewmodels/components/ResourceRea
 const props = defineProps({ id: { type: String, required: true } })
 const emit = defineEmits(['title'])
 
-const { busy, ready, savedError, refresh, toggle, card, failure, unavailable, saved, sourceUrl, fields, load, closeModal, authStore, usageLicenseMeta } = useResourceReaderViewModel(props, emit)
+const { busy, ready, savedError, refresh, toggle, card, paragraphs, failure, unavailable, saved, sourceUrl, fields, load, closeModal, authStore, usageLicenseMeta } = useResourceReaderViewModel(props, emit)
 </script>
 
 <template>
@@ -14,7 +14,7 @@ const { busy, ready, savedError, refresh, toggle, card, failure, unavailable, sa
     <p v-else-if="!card" role="status">正在读取，请稍候…</p>
     <template v-else>
       <h3 v-if="card.title.length > 50" class="reading-title">{{ card.title }}</h3>
-      <p class="reading-text">{{ card.body || card.summary || '暂无正文' }}</p>
+      <p v-for="(paragraph, index) in paragraphs" :key="index" class="reading-text">{{ paragraph }}</p>
       <a v-if="sourceUrl" class="text-link" :href="sourceUrl" target="_blank" rel="noopener noreferrer">
         打开原始资源（站外） <AppIcon name="i-external" />
       </a>

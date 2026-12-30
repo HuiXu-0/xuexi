@@ -8,6 +8,7 @@
 import { readResource } from '../shared/resourceActions.js'
 import { resourceRevision } from '../../models/services/resourceActions.js'
 import { onMounted, ref, computed, watch } from "vue"
+import { featureStore } from '../../models/stores/features.js'
 import {
   competitionFilters,
   competitionStatusOptions,
@@ -21,7 +22,7 @@ import { mapResourceCard } from '../../models/services/resourceCard.js'
 
 export function useCompetitionsViewModel() {
 
-  const localMode = import.meta.env.DEV
+  const localMode = computed(() => featureStore.competition_submission)
 
   const category = ref('all')
   const status = ref('all')

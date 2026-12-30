@@ -1,48 +1,60 @@
   :root {
-    --page: light-dark(#f6f7f4, #101512);
-    --surface: light-dark(#ffffff, #181e1a);
-    --surface-soft: light-dark(#eef2eb, #222b24);
-    --surface-tint: light-dark(#e5eee3, #26362a);
-    --text: light-dark(#202821, #edf3ed);
-    --text-soft: light-dark(#536158, #aebbb0);
-    --text-faint: light-dark(#78847b, #85948a);
-    --line: light-dark(#dfe6dd, #2c3830);
-    --green: light-dark(#2f6348, #86c79b);
-    --green-deep: light-dark(#234b36, #b8e8c4);
+    /* 颜色（2026-12-30 统一规范：松绿 + 暖白，全部 light-dark 双值） */
+    --page: light-dark(#f8f8f4, #111713);
+    --surface: light-dark(#ffffff, #19221c);
+    --surface-soft: light-dark(#f0f3ee, #222e26);
+    --surface-tint: light-dark(#e8f0e9, #26362a);
+    --text: light-dark(#202823, #e7eee8);
+    --text-soft: light-dark(#526158, #b0bfb4);
+    --text-faint: light-dark(#58665c, #a2b4a7);
+    --line: light-dark(#dde5dd, #344238);
+    --line-strong: light-dark(#77867b, #84998b);
+    --green: light-dark(#28543f, #90c9a2);
+    --green-deep: light-dark(#193d2d, #b8e8c4);
     --green-ink: light-dark(#ffffff, #102316);
-    --blue: light-dark(#4f6e92, #a7c8f2);
+    --blue: light-dark(#38597d, #a7c8f2);
     --blue-soft: light-dark(#eaf0f7, #263344);
-    --amber: light-dark(#9a6b22, #eec57a);
+    --amber: light-dark(#795016, #eec57a);
     --amber-soft: light-dark(#fbf2df, #3a3020);
-    --red: light-dark(#a44b48, #f0aaa3);
+    --red: light-dark(#963637, #f0aaa3);
+    --red-soft: light-dark(#f7e6e5, #3a2422);
+    --overlay: light-dark(rgb(7 15 9 / 42%), rgb(0 0 0 / 60%));
     --shadow: 0 16px 38px light-dark(rgba(26, 47, 30, .08), rgba(0, 0, 0, .22));
-    --radius: 20px;
+    --radius-sm: 6px;
+    --radius-md: 8px;
+    --radius-lg: 16px;
+    --radius: var(--radius-lg); /* 兼容别名，旧样式迁移完再清理 */
     --max: 1180px;
-    /* 标题字号层级：平台页 / 欢迎页 / 登录页统一从这里取值，避免三套 h1 各自为政。
-       落地页（welcome / login）是营销页，标题刻意比平台内页大一档，
-       但取值仍走变量，不再散落在各自样式文件里硬编码。 */
+
+    /* 标题字号层级（页面样板阶段按 40/36/28/22/18 逐步归档） */
     --title-hero: clamp(32px, 4vw, 48px);
     --title-landing: clamp(34px, 4.6vw, 58px);
     --title-page: clamp(27px, 3.5vw, 38px);
     --title-section: clamp(20px, 2.1vw, 26px);
     --title-subsection: 18px;
     --title-card: clamp(13px, 1.1vw, 15px);
+    --font-serif: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", "SimSun", "STSong", serif;
 
-    /* ===== 平台子页面排版尺度 =====
-       教师端 / 管理员端 / 学生端列表页共用。
-       之前这些页面大量使用 9/10/11px 字号 + 15px 行距 + 18px 卡片内边距，
-       内容一多就"挤成一坨"，缺少呼吸感。
-       这里把字号、内边距、行距统一收进变量，后续调整只改这一处。 */
-    --fs-list-title: 13.5px;   /* 列表项主标题 */
-    --fs-list-body: 12.5px;    /* 列表项正文 */
-    --fs-list-meta: 11.5px;    /* 列表项辅助说明 */
-    --fs-chip: 11px;           /* 状态标签 / 元信息小片 */
-    --fs-lead: 14px;           /* 区块导语 */
-    --fs-control: 12px;        /* 次级按钮文字 */
-    --pad-panel: 24px;         /* 卡片内边距 */
-    --pad-row: 19px;           /* 列表行上下内边距 */
-    --gap-block: 20px;         /* 两栏之间的间隔 */
-    --gap-tight: 12px;         /* 卡片内部块间距 */
+    /* 字号：可读文字 ≥12px；正文 15、元信息 12、阅读正文 18（手机 17） */
+    --fs-meta: 12px;
+    --fs-body: 15px;
+    --fs-reading: 18px;
+    --lh-reading: 1.9;
+
+    /* 旧排版别名先映射到新变量，逐页改造时再替换为语义名 */
+    --fs-list-title: 15px;
+    --fs-list-body: var(--fs-body);
+    --fs-list-meta: var(--fs-meta);
+    --fs-chip: var(--fs-meta);
+    --fs-lead: 15px;
+    --fs-control: 14px;
+    --pad-panel: 24px;
+    --pad-row: 20px;
+    --gap-block: 24px;
+    --gap-tight: 12px;
+  }
+  @media (max-width: 780px) {
+    :root { --fs-reading: 17px; --pad-panel: 16px; }
   }
   * { box-sizing: border-box; }
   html { scroll-behavior: smooth; }
@@ -99,26 +111,19 @@
     opacity: .92;
   }
   .brand-title {
-    font-family: "STXingkai", "华文行楷", "FZShuTi", "方正舒体", "STKaiti", "KaiTi", "楷体", "PingFang SC", "Microsoft YaHei", cursive, sans-serif;
-    font-size: 26px;
-    font-weight: 400;
-    letter-spacing: .14em;
-    line-height: 1;
+    font-family: inherit;
+    font-size: 24px;
+    font-weight: 700;
+    letter-spacing: .04em;
+    line-height: 1.2;
     white-space: nowrap;
-    background: linear-gradient(180deg, #0b1f4d 0%, #153d7a 40%, #1f56a0 75%, #0d2a5c 100%);
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-    -webkit-text-fill-color: transparent;
-    filter: drop-shadow(0 1px 0 rgba(255, 255, 255, .35));
-    transform: translateY(-1px);
-    padding-inline: .06em;
+    color: var(--green);
   }
-  .brand-wordmark { font-size: 30px; letter-spacing: .16em; }
+  .brand-wordmark { font-size: 24px; letter-spacing: .04em; }
   .brand-mark { width: 39px; height: 39px; position: relative; border-radius: 13px; display: grid; place-items: center; background: var(--green); color: var(--green-ink); }
   .brand-mark svg { width: 23px; height: 23px; }
-  .brand-name { font-size: 16px; font-weight: 800; letter-spacing: -.02em; line-height: 1.15; }
-  .brand-sub { color: var(--text-faint); font-size: 10px; margin-top: 4px; letter-spacing: .12em; }
+  .brand-name { font-size: 16px; font-weight: 700; letter-spacing: -.01em; line-height: 1.2; }
+  .brand-sub { color: var(--text-faint); font-size: 12px; margin-top: 4px; letter-spacing: .04em; }
   .nav { display: flex; align-items: center; gap: 4px; flex: 1 1 auto; justify-content: center; }
   .nav button { border: 0; background: transparent; padding: 10px 12px; border-radius: 11px; color: var(--text-soft); font-size: 13px; transition: background .2s, color .2s; white-space: nowrap; }
   .nav button:hover, .nav button.active { color: var(--text); background: var(--surface-soft); }
@@ -355,7 +360,7 @@
   .footer-tagline { font-weight: 400; color: var(--text-faint); }
   .toast { position: fixed; left: 50%; bottom: 24px; z-index: 60; transform: translate(-50%, 20px); opacity: 0; pointer-events: none; background: var(--text); color: var(--page); border-radius: 12px; padding: 12px 16px; font-size: 12px; box-shadow: var(--shadow); transition: .25s; max-width: calc(100% - 28px); text-align: center; }
   .toast.show { opacity: 1; transform: translate(-50%, 0); }
-  .modal-backdrop { position: fixed; inset: 0; z-index: 50; background: rgba(7, 15, 9, .42); display: none; align-items: center; justify-content: center; padding: 20px; backdrop-filter: blur(5px); }
+  .modal-backdrop { position: fixed; inset: 0; z-index: 50; background: var(--overlay); display: none; align-items: center; justify-content: center; padding: 20px; backdrop-filter: blur(5px); }
   .modal-backdrop.open { display: flex; }
   .modal { background: var(--surface); border: 1px solid var(--line); color: var(--text); border-radius: 22px; box-shadow: 0 30px 90px rgba(0,0,0,.22); width: min(560px, 100%); max-height: min(82vh, 760px); overflow: auto; position: relative; }
   .modal-head { display: flex; align-items: start; justify-content: space-between; gap: 15px; padding: 22px 24px 16px; border-bottom: 1px solid var(--line); }
@@ -1066,9 +1071,9 @@
     .brand-mark { width: 36px; height: 36px; }
     .brand-logo { height: 34px; max-width: min(220px, 46vw); }
     .brand-logo-sub { height: 24px; max-width: min(96px, 26vw); }
-    .brand-title { font-size: 20px; letter-spacing: .1em; }
+    .brand-title { font-size: 20px; letter-spacing: .04em; }
     .brand-name { font-size: 14px; }
-    .brand-sub { font-size: 9px; }
+    .brand-sub { font-size: 12px; }
     .nav { display: none; position: absolute; top: 65px; left: 0; right: 0; padding: 9px 15px 14px; background: var(--page); border-bottom: 1px solid var(--line); flex-direction: column; align-items: stretch; box-shadow: var(--shadow); }
     .nav.open { display: flex; }
     .nav button { text-align: left; padding: 12px; font-size: 13px; }

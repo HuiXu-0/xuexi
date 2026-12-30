@@ -6,6 +6,7 @@
  * 依赖方向：View → ViewModel → Model（Model 不感知 ViewModel / View）。
  */
 import { onMounted, computed, ref } from "vue"
+import { featureStore } from '../../../models/stores/features.js'
 import { useApiList } from '../../../composables/useApiList.js'
 import { apiFetch } from '../../../models/services/api.js'
 import { adminStore, applyAdminAction } from '../../../models/stores/admin.js'
@@ -15,7 +16,7 @@ import { showToast } from '../../../composables/useToast.js'
 
 export function useAdminAgentsViewModel() {
 
-  const localMode = import.meta.env.DEV
+  const localMode = computed(() => featureStore.admin_ops)
 
   /**
    * ⑦ Agent 管理（设计书 §7.7、§8）。

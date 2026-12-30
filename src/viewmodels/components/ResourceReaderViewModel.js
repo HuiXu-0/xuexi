@@ -25,6 +25,12 @@ export function useResourceReaderViewModel(props, emit) {
       return ['http:', 'https:'].includes(url.protocol) ? url.href : ''
     } catch { return '' }
   })
+  /** 把正文按空行拆成段落，保留段落内部换行；空内容保留占位文案。 */
+  const paragraphs = computed(() => {
+    const text = String(card.value?.body || card.value?.summary || '暂无正文')
+    const parts = text.split(/\n\s*\n+/).map((p) => p.replace(/^\s+|\s+$/g, '')).filter(Boolean)
+    return parts.length ? parts : ['暂无正文']
+  })
   const fields = computed(() => {
     const item = card.value
     if (!item) return []
@@ -72,6 +78,7 @@ export function useResourceReaderViewModel(props, emit) {
     refresh,
     toggle,
     card,
+    paragraphs,
     failure,
     unavailable,
     saved,

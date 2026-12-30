@@ -123,7 +123,7 @@ const { search, query, discoverFilter, saved, busy, savedError, refresh, emptySu
 
         <aside v-if="authStore.loggedIn" class="continue-panel" aria-labelledby="continueTitle">
           <div class="continue-heading">
-            <h2 id="continueTitle"><AppIcon name="i-bookmark" />继续学习</h2>
+            <h2 id="continueTitle"><AppIcon name="i-bookmark" />最近收藏</h2>
             <RouterLink class="text-link" :to="{ name: 'notes', hash: '#saved' }">我的收藏 <AppIcon name="i-arrow" /></RouterLink>
           </div>
           <p v-if="savedError" role="alert">{{ savedError }} <button class="mini-btn" @click="refresh">重试</button></p>

@@ -23,6 +23,19 @@ import { authStore, applyBackendIdentity, signIn, signOut } from '../stores/auth
 export const API_BASE =
   (import.meta.env.VITE_API_BASE?.trim() || (import.meta.env.DEV ? 'http://127.0.0.1:8000' : '')).replace(/\/$/, '')
 
+/*
+ * 会话失效上报（批次 1）：
+ * API 层只负责报告「带认证的请求收到 401」，不 import router、不直接跳转。
+ * 由应用级 VM 注册的处理器统一提示、清理并跳登录页。
+ */
+let sessionExpiredHandler = null
+export function setSessionExpiredHandler(handler) {
+  sessionExpiredHandler = handler
+  return () => {
+    if (sessionExpiredHandler === handler) sessionExpiredHandler = null
+  }
+}
+
 /** 后端不可达时的提示（不抛异常，让调用方决定降级） */
 export class ApiError extends Error {
   constructor(message, { status = 0, code = '', retryable = false, traceId = '' } = {}) {
@@ -192,7 +205,15 @@ export async function apiFetch(path, options = {}) {
 
   const data = await readJson(res)
   if (!res.ok) {
-    throw toApiError(data, res.status)
+    const error = toApiError(data, res.status)
+    if (res.status === 401 && auth) {
+      try {
+        sessionExpiredHandler?.({ path, status: 401 })
+      } catch (_) {
+        /* VM 处理器异常不能吞掉原始 API 错误 */
+      }
+    }
+    throw error
   }
   return data
 }

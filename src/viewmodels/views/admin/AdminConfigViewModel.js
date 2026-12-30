@@ -6,13 +6,14 @@
  * 依赖方向：View → ViewModel → Model（Model 不感知 ViewModel / View）。
  */
 import { computed, ref, onMounted } from "vue"
+import { featureStore } from '../../../models/stores/features.js'
 import { configMeta } from '../../../models/data/admin.js'
 import { showToast } from '../../../composables/useToast.js'
 import { apiFetch } from '../../../models/services/api.js'
 
 export function useAdminConfigViewModel() {
 
-  const localMode = import.meta.env.DEV
+  const localMode = computed(() => featureStore.admin_ops)
 
   /**
    * ⑨ 平台基础配置（设计书 §7.9）。

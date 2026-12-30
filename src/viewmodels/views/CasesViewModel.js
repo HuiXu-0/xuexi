@@ -8,6 +8,7 @@
 import { readResource } from '../shared/resourceActions.js'
 import { resourceRevision } from '../../models/services/resourceActions.js'
 import { onMounted, ref, computed, watch, watchEffect } from "vue"
+import { featureStore } from '../../models/stores/features.js'
 import { caseFilters } from '../../models/data/pages.js'
 import { openCreateForm } from '../../composables/useModal.js'
 import { createSchemas } from '../../models/data/createSchemas.js'
@@ -25,7 +26,7 @@ import { mapResourceCard } from '../../models/services/resourceCard.js'
 
 export function useCasesViewModel() {
 
-  const localMode = import.meta.env.DEV
+  const localMode = computed(() => featureStore.case_submission)
 
   /** 分项公开状态的可选项 */
   const sectionOptions = [

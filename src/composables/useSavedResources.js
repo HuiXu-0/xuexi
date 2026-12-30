@@ -53,7 +53,7 @@ async function toggle(id) {
       showToast('操作已提交，请刷新收藏核对结果。')
       return
     }
-    showToast(removing ? '已取消收藏。' : '已收藏，下次可从首页继续学习。')
+    showToast(removing ? '已取消收藏。' : '已收藏，下次可从首页「最近收藏」继续阅读。')
   } catch (err) {
     if (token !== authStore.token) return
     error.value = `操作未确认：${err.message}，请重新读取收藏。`

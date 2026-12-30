@@ -6,10 +6,15 @@
  * 依赖方向：View → ViewModel → Model（Model 不感知 ViewModel / View）。
  */
 import { onMounted, onBeforeUnmount } from "vue"
-import { useRouter } from "vue-router"
+import { useRouter, useRoute } from "vue-router"
 import { detailContent, policyContent, feedbackSchemas } from '../models/data/details.js'
 import { createSchemas } from '../models/data/createSchemas.js'
 import { createBus } from '../models/stores/createBus.js'
+import { authStore, signOut } from '../models/stores/auth.js'
+import { loadFeatures } from '../models/stores/features.js'
+import { setSessionExpiredHandler } from '../models/services/api.js'
+import { sanitizeInternalTarget } from '../models/services/navigationTargets.js'
+import { showToast } from '../composables/useToast.js'
 import {
   openDetail,
   openPolicy,
@@ -21,6 +26,27 @@ import {
 
 export function useAppViewModel() {
   const router = useRouter()
+  const route = useRoute()
+  let expiring = false
+  let offSessionExpired = null
+
+  /**
+   * 会话过期统一处理（单飞）：API 层报告后由应用级 VM 提示、清状态并回登录页。
+   * 多个请求同时 401 只触发一次；登录失败/403/断网不经过这里。
+   */
+  function handleSessionExpired() {
+    if (expiring || !authStore.loggedIn) return
+    if (route.name === 'login' || route.name === 'welcome') return
+    expiring = true
+    const redirect = sanitizeInternalTarget(route.fullPath)
+    closeModal()
+    signOut()
+    showToast('登录已过期，请重新登录。')
+    const target = redirect ? { name: 'login', query: { redirect } } : { name: 'login' }
+    router.replace(target).finally(() => {
+      expiring = false
+    })
+  }
 
   /**
    * 跨页面复用的动作统一用事件委托处理：
@@ -81,8 +107,15 @@ export function useAppViewModel() {
     }
   }
 
-  onMounted(() => document.addEventListener('click', onDocumentClick))
-  onBeforeUnmount(() => document.removeEventListener('click', onDocumentClick))
+  onMounted(() => {
+    loadFeatures()
+    offSessionExpired = setSessionExpiredHandler(handleSessionExpired)
+    document.addEventListener('click', onDocumentClick)
+  })
+  onBeforeUnmount(() => {
+    offSessionExpired?.()
+    document.removeEventListener('click', onDocumentClick)
+  })
 
   return {}
 }

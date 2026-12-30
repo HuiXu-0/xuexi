@@ -29,6 +29,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.notification import Notification
+from app.models.resources import ForumGroup, ForumGroupMember
+from app.models.teacher_ops import TeacherNotice
 
 # 通知类型（前端可按这个分组显示）
 KIND_LABELS: dict[str, str] = {
@@ -89,6 +91,47 @@ def notify(
     return row
 
 
+def _notice_unavailable() -> dict[str, Any]:
+    return {"available": False, "path": "", "message": "这条公告现已不可查看"}
+
+
+def _group_notice_target(db: Session, user_id: str, ref_id: str) -> dict[str, Any]:
+    """按当前成员资格与公告状态解析小组公告目标（不返回受限正文）。"""
+    if not ref_id:
+        return _notice_unavailable()
+    notice = db.get(TeacherNotice, ref_id)
+    now = datetime.now()
+    if notice is None or notice.state != "published" or not notice.group_id:
+        return _notice_unavailable()
+    if notice.published_at is not None and notice.published_at > now:
+        return _notice_unavailable()
+    if notice.expires_at is not None and notice.expires_at <= now:
+        return _notice_unavailable()
+    group = db.get(ForumGroup, notice.group_id)
+    if group is None or group.status != "active":
+        return _notice_unavailable()
+    member = db.scalar(
+        select(ForumGroupMember.id).where(
+            ForumGroupMember.group_id == group.id,
+            ForumGroupMember.user_id == user_id,
+        )
+    )
+    if member is None:
+        return _notice_unavailable()
+    return {
+        "available": True,
+        "path": f"/forum?group={group.id}&notice={notice.id}",
+        "message": "",
+    }
+
+
+def _default_target(row: Notification) -> dict[str, Any]:
+    link = row.link or ""
+    if isinstance(link, str) and link.startswith("/") and not link.startswith("//"):
+        return {"available": True, "path": link, "message": ""}
+    return {"available": True, "path": "/profile", "message": ""}
+
+
 def list_for_user(
     db: Session, user_id: str, *, limit: int = 50, offset: int = 0
 ) -> dict[str, Any]:
@@ -110,26 +153,35 @@ def list_for_user(
         .limit(limit)
         .offset(offset)
     ).scalars().all()
-    return {
-        "total": total,
-        "unread": unread,
-        "items": [
-            {
-                "id": r.id,
-                "kind": r.kind,
-                "kind_label": KIND_LABELS.get(r.kind, r.kind),
-                "title": r.title,
-                "body": r.body,
-                "link": r.link,
-                "ref_type": r.ref_type,
-                "ref_id": r.ref_id,
-                "read": r.read_at is not None,
-                "read_at": r.read_at.isoformat() if r.read_at else None,
-                "created_at": r.created_at.isoformat() if r.created_at else None,
-            }
-            for r in rows
-        ],
-    }
+    items = []
+    for r in rows:
+        if r.kind == "group_notice":
+            # 历史通知可能复制过组名/标题/正文，列表一律只给通用事件与引用；
+            # 能否查看由 target 按当前成员资格与公告状态决定。
+            target = _group_notice_target(db, user_id, r.ref_id)
+            title = "小组发布了新公告"
+            body = ""
+            link = target["path"] if target["available"] else "/forum"
+        else:
+            target = _default_target(r)
+            title = r.title
+            body = r.body
+            link = r.link
+        items.append({
+            "id": r.id,
+            "kind": r.kind,
+            "kind_label": KIND_LABELS.get(r.kind, r.kind),
+            "title": title,
+            "body": body,
+            "link": link,
+            "ref_type": r.ref_type,
+            "ref_id": r.ref_id,
+            "target": target,
+            "read": r.read_at is not None,
+            "read_at": r.read_at.isoformat() if r.read_at else None,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        })
+    return {"total": total, "unread": unread, "items": items}
 
 
 def mark_read(db: Session, user_id: str, notification_id: str) -> Notification | None:

@@ -1,155 +1,281 @@
 /**
- * 内容块宽度一致性检查。
+ * 布局宽度一致性检查（批次 0 重做版）。
  *
- * 背景：用户反馈「宽的宽窄的窄」—— 同一页里出现通栏 1180px、
- * 并排左栏 667px、并排右栏 493px 三种宽度，边缘对不齐。
- *
- * 规则：
- *   1. 同一页里所有 `.page-panel` / `.group-card` 的宽度，
- *      要么都等于容器宽（通栏），要么都等于容器宽的一半（成对并排）。
- *   2. 并排的两栏必须等宽。
- *   3. 所有块的左右边缘必须落在容器的边界上（不允许超出）。
+ * 旧版的问题：
+ *   - 注入的 campus-auth 没有 token → 路由守卫送回 /login；
+ *   - 找不到 .main.container 或内容块时 `if (!r) continue` 静默跳过；
+ *   - 路由表缺 /admin/models，写死 gap=20，且假设所有块只能等分两栏。
+ * 现在：
+ *   - 通过真实登录接口取得 token，写入完整身份；
+ *   - 校验预期路径/实际路径/标题/测量块数，任何一项没测到都算失败；
+ *   - 用计算样式里的 --gap-block，允许并排等宽、网格与 3:1 主辅栏，只查越界、
+ *     不齐、单栏缺对与页面级横向溢出。
  *
  * 用法：node scripts/check-widths.mjs [视口宽...]
  */
 import { chromium } from 'playwright-core'
+import { CHROME_PATH, API_BASE, PREVIEW_BASE, currentPath, normalizePath, signInPage } from './lib/session.mjs'
 
-const BASE = process.env.PREVIEW_BASE || 'http://localhost:4173'
 const viewports = process.argv.slice(2).map(Number)
 const widths = viewports.length ? viewports : [1920, 1440, 1280, 1100, 1024]
-
-const browser = await chromium.launch({
-  executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe',
-  args: ['--no-sandbox'],
-})
+const onlyPublic = process.env.CHECK_WIDTHS_PUBLIC === '1'
 
 const routes = [
-  ['teacher', '/teacher'],
-  ['groups', '/teacher/groups'],
-  ['reviews', '/teacher/reviews'],
-  ['tasks', '/teacher/tasks'],
-  ['content', '/teacher/content'],
-  ['auth', '/teacher/authorizations'],
-  ['admin', '/admin'],
-  ['admin-accounts', '/admin/accounts'],
-  ['admin-reports', '/admin/reports'],
-  ['admin-notices', '/admin/notices'],
-  ['admin-feedback', '/admin/feedback'],
-  ['admin-rules', '/admin/rules'],
-  ['admin-agents', '/admin/agents'],
-  ['admin-audit', '/admin/audit'],
-  ['admin-config', '/admin/config'],
-  ['home', '/'],
-  ['forum', '/forum'],
-  ['notes', '/notes'],
-  ['cases', '/cases'],
-  ['resources', '/resources'],
-  ['competitions', '/competitions'],
-  ['planner', '/planner'],
-  ['profile', '/profile'],
+  { name: 'welcome', path: '/welcome', kind: 'welcome' },
+  { name: 'login', path: '/login', kind: 'login' },
+  { name: 'home', path: '/', kind: 'platform' },
+  { name: 'forum', path: '/forum', kind: 'platform' },
+  { name: 'notes', path: '/notes', kind: 'platform' },
+  { name: 'cases', path: '/cases', kind: 'platform' },
+  { name: 'resources', path: '/resources', kind: 'platform' },
+  { name: 'competitions', path: '/competitions', kind: 'platform' },
+  { name: 'planner', path: '/planner', kind: 'platform' },
+  { name: 'profile', path: '/profile', kind: 'platform' },
+  { name: 'teacher', path: '/teacher', kind: 'platform' },
+  { name: 'groups', path: '/teacher/groups', kind: 'platform' },
+  { name: 'reviews', path: '/teacher/reviews', kind: 'platform' },
+  { name: 'tasks', path: '/teacher/tasks', kind: 'platform' },
+  { name: 'content', path: '/teacher/content', kind: 'platform' },
+  { name: 'auth', path: '/teacher/authorizations', kind: 'platform' },
+  { name: 'admin', path: '/admin', kind: 'platform' },
+  { name: 'admin-accounts', path: '/admin/accounts', kind: 'platform' },
+  { name: 'admin-reports', path: '/admin/reports', kind: 'platform' },
+  { name: 'admin-notices', path: '/admin/notices', kind: 'platform' },
+  { name: 'admin-feedback', path: '/admin/feedback', kind: 'platform' },
+  { name: 'admin-rules', path: '/admin/rules', kind: 'platform' },
+  { name: 'admin-agents', path: '/admin/agents', kind: 'platform' },
+  { name: 'admin-models', path: '/admin/models', kind: 'platform' },
+  { name: 'admin-audit', path: '/admin/audit', kind: 'platform' },
+  { name: 'admin-config', path: '/admin/config', kind: 'platform' },
 ]
 
-let bad = 0
+let failures = 0
+let checked = 0
+const browser = await chromium.launch({
+  executablePath: CHROME_PATH,
+  args: ['--no-sandbox', '--disable-dev-shm-usage'],
+})
 
-for (const vw of widths) {
-  const ctx = await browser.newContext({ viewport: { width: vw, height: 1000 } })
-  const page = await ctx.newPage()
-  await page.goto(BASE + '/login', { waitUntil: 'networkidle' })
-  await page.evaluate(() => {
-    localStorage.setItem('campus-auth', JSON.stringify({
-      role: 'admin',
-      displayName: '管理员演示账号',
-      contentAdmin: true,
-      canReview: true,
-    }))
-  })
-
-  console.log(`\n=== ${vw}px ===`)
-
-  for (const [name, path] of routes) {
-    await page.goto(BASE + path, { waitUntil: 'networkidle' })
-    await page.waitForTimeout(350)
-
-    const r = await page.evaluate(() => {
-      const cont = document.querySelector('.main.container')
-      if (!cont) return null
-      const cr = cont.getBoundingClientRect()
-      const cw = Math.round(cr.width)
-      const gap = 20 /* --gap-block */
-      /* 半栏宽度 = (容器宽 - gap) / 2 */
-      const half = Math.round((cw - gap) / 2)
-
-      /* 收集直接子级内容块 */
-      const blocks = []
-      document.querySelectorAll('.subpage .page-panel, .subpage .group-card, .subpage .page-card-grid, .subpage .page-list').forEach((el) => {
-        const b = el.getBoundingClientRect()
-        if (b.width < 40) return
-        blocks.push({
-          w: Math.round(b.width),
-          left: Math.round(b.left),
-          right: Math.round(b.right),
-          title:
-            el.querySelector('h2, h3')?.textContent?.trim().slice(0, 12) ||
-            el.className.split(/\s+/)[0],
-        })
-      })
-      if (!blocks.length) return null
-
-      /* 去重（同一宽度的块只留一份，但记录数量） */
-      const uniq = new Map()
-      for (const b of blocks) {
-        const k = b.w + '|' + b.left + '|' + b.right
-        uniq.set(k, b)
-      }
-      const list = [...uniq.values()]
-
-      const problems = []
-      const isFull = (w) => Math.abs(w - cw) <= 2
-      const isHalf = (w) => Math.abs(w - half) <= 2
-
-      for (const b of list) {
-        if (isFull(b.w)) {
-          /* 通栏：左右都要贴容器边缘 */
-          if (Math.abs(b.left - cr.left) > 2) {
-            problems.push(`「${b.title}」左边缘 ${b.left} 未对齐容器左缘 ${Math.round(cr.left)}`)
-          }
-          if (Math.abs(b.right - cr.right) > 2) {
-            problems.push(`「${b.title}」右边缘 ${b.right} 未对齐容器右缘 ${Math.round(cr.right)}`)
-          }
-        } else if (isHalf(b.w)) {
-          /* 半栏：必须是并排的左栏或右栏 —— 左栏贴左缘，右栏贴右缘 */
-          const isLeft = Math.abs(b.left - cr.left) <= 2
-          const isRight = Math.abs(b.right - cr.right) <= 2
-          if (!isLeft && !isRight) {
-            problems.push(
-              `「${b.title}」宽 ${b.w}px 居中摆放（left=${b.left} right=${b.right}），` +
-              `既不贴左缘 ${Math.round(cr.left)} 也不贴右缘 ${Math.round(cr.right)}`
-            )
-          }
-        } else {
-          problems.push(`「${b.title}」宽 ${b.w}px，不是通栏 ${cw}px 也不是半栏 ${half}px`)
-        }
-      }
-
-      /* 并排两栏必须成对出现（不能只剩一个半栏） */
-      const halfBlocks = list.filter((b) => isHalf(b.w))
-      if (halfBlocks.length === 1) {
-        problems.push(`存在单个半栏块（${halfBlocks[0].w}px），另一栏缺失或宽度不一致`)
-      }
-
-      return { cw, half, problems: [...new Set(problems)] }
+try {
+  for (const vw of widths) {
+    const ctx = await browser.newContext({ viewport: { width: vw, height: 1000 } })
+    const page = await ctx.newPage()
+    const pageErrors = []
+    page.on('pageerror', (e) => pageErrors.push(e.message))
+    page.on('console', (m) => {
+      if (m.type() === 'error') pageErrors.push(m.text())
     })
 
-    if (!r) continue
-    if (r.problems.length) {
-      bad++
-      console.log(`  ✗ ${name.padEnd(16)} ${path}`)
-      for (const p of r.problems) console.log(`      ${p}`)
+    let token = ''
+    if (!onlyPublic) {
+      const identity = await signInPage(page, process.env.SHOT_ROLE || 'admin')
+      token = identity.token
     }
-  }
 
-  await ctx.close()
+    // 阅读器验收：取一条可见的已发布资源，直接走 ?read= 弹层
+    const testRoutes = [...routes]
+    if (!onlyPublic && token) {
+      try {
+        const res = await page.request.get(`${API_BASE}/api/resources?scope=published&limit=1`, {
+          headers: { Authorization: `Bearer ${token}` },
+        })
+        if (res.ok()) {
+          const data = await res.json()
+          const id = data?.items?.[0]?.resource_id
+          if (id) testRoutes.push({ name: 'reader', path: `/?read=${id}`, kind: 'reader' })
+        }
+      } catch (_) {
+        /* 下面会把 reader 缺失计为未覆盖 */
+      }
+      if (!testRoutes.some((r) => r.kind === 'reader')) {
+        failures++
+        console.log('  ✗ reader             无法取得已发布资源，阅读器宽度未测')
+      }
+    }
+
+    if (onlyPublic) {
+      const publicRoutes = testRoutes.filter((r) => r.kind === 'login' || r.kind === 'welcome')
+      testRoutes.length = 0
+      testRoutes.push(...publicRoutes)
+    }
+
+    console.log(`\n=== ${vw}px ===`)
+    for (const route of testRoutes) {
+      pageErrors.length = 0
+      let verdict
+      try {
+        await page.goto(PREVIEW_BASE + route.path, { waitUntil: 'domcontentloaded' })
+        await page.waitForTimeout(route.kind === 'reader' ? 700 : 400)
+        const actual = currentPath(page)
+        if (actual !== normalizePath(route.path)) {
+          verdict = { ok: false, message: `路径不符：期望 ${normalizePath(route.path)}，实际 ${actual}` }
+        } else if (pageErrors.length) {
+          verdict = { ok: false, message: `页面错误：${pageErrors.slice(0, 2).join(' | ')}` }
+        } else {
+          verdict = await page.evaluate(
+            ({ kind }) => {
+              const problems = []
+              const doc = document.documentElement
+              if (doc.scrollWidth > doc.clientWidth + 1) {
+                problems.push(`页面横向溢出 ${doc.scrollWidth - doc.clientWidth}px`)
+              }
+              const rounded = (n) => Math.round(n * 10) / 10
+              const within = (b, c, tol = 2) =>
+                b.left >= c.left - tol && b.right <= c.right + tol && b.top >= -1
+
+              if (kind === 'login') {
+                const screen = document.querySelector('.login-screen')
+                const card = document.querySelector('.auth-card')
+                if (!screen) return { ok: false, message: '未找到 .login-screen（登录外壳）' }
+                if (!card) return { ok: false, message: '未找到 .auth-card' }
+                const cb = card.getBoundingClientRect()
+                if (cb.width < 300 || cb.width > 520) problems.push(`登录面板宽 ${rounded(cb.width)}px 超出 300–520`)
+                if (cb.right > doc.clientWidth + 1 || cb.left < -1) problems.push('登录面板超出视口')
+                if (!document.querySelector('.login-intro')) problems.push('未找到 .login-intro')
+                return {
+                  ok: problems.length === 0,
+                  message: problems.join('；'),
+                  count: 2,
+                  heading: document.querySelector('h1')?.textContent?.trim().slice(0, 30) || '',
+                }
+              }
+
+              if (kind === 'welcome') {
+                const screen = document.querySelector('.welcome-screen')
+                if (!screen) return { ok: false, message: '未找到 .welcome-screen' }
+                if (!document.querySelector('.welcome-header')) problems.push('未找到欢迎页页头')
+                return {
+                  ok: problems.length === 0,
+                  message: problems.join('；'),
+                  count: 1,
+                  heading: document.querySelector('h1')?.textContent?.trim().slice(0, 30) || '',
+                }
+              }
+
+              if (kind === 'reader') {
+                const modal = document.querySelector('.modal.reader')
+                if (!modal) return { ok: false, message: '打开 ?read= 后未找到 .modal.reader' }
+                const mb = modal.getBoundingClientRect()
+                if (mb.width > 902) problems.push(`阅读器宽 ${rounded(mb.width)}px 超过 900px`)
+                if (mb.height > doc.clientHeight + 1) problems.push('阅读器高度超出视口')
+                const body = modal.querySelector('.reading-body')
+                if (!body) problems.push('未找到阅读器正文区')
+                return {
+                  ok: problems.length === 0,
+                  message: problems.join('；'),
+                  count: 1,
+                  heading: modal.querySelector('.modal-head h3')?.textContent?.trim().slice(0, 30) || '',
+                }
+              }
+
+              const cont = document.querySelector('.main.container')
+              if (!cont) return { ok: false, message: '未找到 .main.container（可能被重定向或页面未渲染）' }
+              const cr = cont.getBoundingClientRect()
+              const cw = Math.round(cr.width)
+              const rootStyle = getComputedStyle(document.documentElement)
+              const gap = parseFloat(rootStyle.getPropertyValue('--gap-block')) || 24
+
+              const selector = [
+                '.subpage > .page-heading',
+                '.subpage .page-panel',
+                '.subpage .page-list',
+                '.subpage .page-card-grid',
+                '.subpage .page-layout-two',
+                '.subpage .page-stats',
+                '.hero',
+                '.section',
+                '.feedback-band',
+              ].join(', ')
+              const all = [...cont.querySelectorAll(selector)]
+              // 只取最外层匹配块，避免父块与嵌套子块重复计数
+              const blocks = all.filter((el) => !all.some((other) => other !== el && other.contains(el)))
+              if (!blocks.length) return { ok: false, message: '没有匹配到可测量的内容块' }
+
+              const measured = []
+              for (const el of blocks) {
+                const b = el.getBoundingClientRect()
+                if (b.width < 40) continue
+                const title =
+                  el.querySelector('h1, h2, h3')?.textContent?.trim().slice(0, 12) ||
+                  (el.className && String(el.className).split(/\s+/)[0]) ||
+                  el.tagName.toLowerCase()
+                measured.push({ el, b, title })
+                if (!within(b, cr)) {
+                  problems.push(
+                    `「${title}」越出容器边界（left=${rounded(b.left)} right=${rounded(b.right)} 容器 ${rounded(cr.left)}–${rounded(cr.right)}）`
+                  )
+                }
+              }
+              if (!measured.length) return { ok: false, message: '内容块宽度全部异常（<40px）' }
+
+              const isLayoutCell = (el) => !!el.closest('.page-layout-two, .page-card-grid, .page-layout-grid')
+              for (const { el, b, title } of measured) {
+                if (isLayoutCell(el)) continue
+                if (Math.abs(b.width - cw) > 2) {
+                  problems.push(`「${title}」宽 ${rounded(b.width)}px，未铺满容器 ${cw}px（非网格子项）`)
+                }
+              }
+
+              for (const grid of cont.querySelectorAll('.page-layout-two, .page-card-grid')) {
+                const kids = [...grid.children].filter((k) => k.getBoundingClientRect().width >= 40)
+                if (!kids.length) continue
+                const widthList = kids.map((k) => Math.round(k.getBoundingClientRect().width))
+                if (Math.max(...widthList) - Math.min(...widthList) > 2) {
+                  problems.push(`并排栏宽不等：${widthList.join(' / ')}`)
+                }
+                const gb = grid.getBoundingClientRect()
+                const gs = getComputedStyle(grid)
+                const colGap = parseFloat(gs.columnGap) || gap
+                // 网格会换行（如 7 张卡片 3 列排两行）：按行核对每行总宽，不能把所有子项宽度相加
+                const rows = new Map()
+                for (const k of kids) {
+                  const r = k.getBoundingClientRect()
+                  const key = Math.round(r.top / 4)
+                  if (!rows.has(key)) rows.set(key, [])
+                  rows.get(key).push(r)
+                }
+                for (const row of rows.values()) {
+                  if (row.length < 2) continue
+                  const cols = row.length
+                  const expected = cols * widthList[0] + colGap * (cols - 1)
+                  if (Math.abs(expected - gb.width) > 3) {
+                    problems.push(`${cols} 列总宽 ${Math.round(expected)} 与网格宽 ${Math.round(gb.width)} 不一致（gap=${colGap}）`)
+                  }
+                }
+              }
+
+              return {
+                ok: problems.length === 0,
+                message: [...new Set(problems)].join('；'),
+                count: measured.length,
+                heading: document.querySelector('h1')?.textContent?.trim().slice(0, 30) || '',
+              }
+            },
+            { kind: route.kind }
+          )
+        }
+      } catch (err) {
+        verdict = { ok: false, message: `执行异常：${err?.message || err}` }
+      }
+
+      checked++
+      const label = route.name.padEnd(18)
+      if (verdict.ok) {
+        console.log(`  ✓ ${label} 块=${verdict.count}  标题=${verdict.heading || '—'}`)
+      } else {
+        failures++
+        console.log(`  ✗ ${label} ${verdict.message}`)
+      }
+    }
+    await ctx.close()
+  }
+} finally {
+  await browser.close()
 }
 
-console.log(bad ? `\n${bad} 处宽度不一致` : '\n所有页面宽度一致 ✓')
-process.exit(bad ? 1 : 0)
+console.log(
+  failures
+    ? `\n${failures} 项布局检查未通过（共检查 ${checked} 项）`
+    : `\n布局检查通过：${checked} 项（${widths.length} 个视口）`
+)
+process.exit(failures ? 1 : 0)

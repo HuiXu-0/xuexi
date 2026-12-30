@@ -3,6 +3,7 @@ import PlatformLayout from '../layouts/PlatformLayout.vue'
 import WelcomeLayout from '../layouts/WelcomeLayout.vue'
 import { authStore, restoreAuth, canAccess, denyReason } from '../models/stores/auth.js'
 import { showToast } from '../composables/useToast.js'
+import { sanitizeInternalTarget } from '../models/services/navigationTargets.js'
 
 const routes = [
   /* 宣传页 / 登录页：自带外壳，不套平台顶栏页脚 */
@@ -137,10 +138,13 @@ router.beforeEach((to) => {
   if (to.name === 'login' || to.name === 'welcome') return true
 
   /*
-   * 未登录访问平台页面 → 一律回到登录页。
-   * 平台数据属于已开通账号，不能让访客直接进入平台主界面。
+   * 未登录访问平台页面 → 一律回到登录页，并保留原站内目标。
+   * 登录后由 LoginViewModel 校验目标与权限再回跳；校外地址/未知路径/登录页本身一律丢弃。
    */
-  if (!authStore.loggedIn) return { name: 'login' }
+  if (!authStore.loggedIn) {
+    const redirect = sanitizeInternalTarget(to.fullPath)
+    return redirect ? { name: 'login', query: { redirect } } : { name: 'login' }
+  }
 
   if (!canAccess(to.name)) {
     showToast(denyReason(to.name))

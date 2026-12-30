@@ -24,6 +24,7 @@ from app.api.v1 import (
     forum,
     forum_actions,
     case_authorizations,
+    config_api,
     feedback,
     learning,
     llm_providers,
@@ -207,6 +208,7 @@ app.add_middleware(
 
 # ── 路由 ──
 app.include_router(auth.router)
+app.include_router(config_api.router)
 app.include_router(resources.router)
 app.include_router(reports.router)
 app.include_router(forum.router)

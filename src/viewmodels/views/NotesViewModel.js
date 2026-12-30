@@ -18,6 +18,7 @@ import { apiFetch } from '../../models/services/api.js'
 import { authStore } from '../../models/stores/auth.js'
 import { readResource } from '../shared/resourceActions.js'
 import { resourceRevision, submitRevision } from '../../models/services/resourceActions.js'
+import { clearNoteDraft, readNoteDraft, writeNoteDraft } from '../../models/services/formDrafts.js'
 
 export function useNotesViewModel() {
   const category = ref('all')
@@ -76,7 +77,7 @@ export function useNotesViewModel() {
     editOrigin = event.currentTarget
     editError.value = ''
     nextTick(() => document.getElementById('editNoteTitle')?.focus())
-    editingNote.value = {
+    const base = {
       resourceId: note.resource_id,
       title: note.title || '',
       summary: note.summary || '',
@@ -90,9 +91,32 @@ export function useNotesViewModel() {
       cover_url: note.cover_url || '',
       version: note.version,
     }
+    // 仅恢复当前账号对同一资源的未保存修改（会话过期/意外离开后仍可取回）
+    const draft = readNoteDraft(authStore.userId, note.resource_id)
+    if (draft) {
+      const changed = ['title', 'summary', 'body', 'visibility', 'license_code', 'source_note', 'category', 'cover_title', 'cover_template', 'cover_url']
+        .some((k) => typeof draft[k] === 'string' && draft[k] !== (base[k] || ''))
+      if (changed) {
+        for (const k of ['title', 'summary', 'body', 'visibility', 'license_code', 'source_note', 'category', 'cover_title', 'cover_template', 'cover_url']) {
+          if (typeof draft[k] === 'string') base[k] = draft[k]
+        }
+        showToast('已恢复上次未保存的笔记草稿。')
+      }
+    }
+    editingNote.value = base
   }
+  watch(
+    editingNote,
+    (value) => {
+      if (value && authStore.userId) writeNoteDraft(authStore.userId, value)
+    },
+    { deep: true },
+  )
 
-  function cancelEdit() {
+  function cancelEdit(keepDraft = false) {
+    if (!keepDraft && editingNote.value && authStore.userId) {
+      clearNoteDraft(authStore.userId, editingNote.value.resourceId)
+    }
     editingNote.value = null
     editOrigin?.focus()
   }
@@ -118,7 +142,8 @@ export function useNotesViewModel() {
         },
       })
       const message = draftOnly ? '草稿已保存，尚未送审。' : await submitRevision(updated)
-      cancelEdit()
+      if (authStore.userId) clearNoteDraft(authStore.userId, note.resourceId)
+      cancelEdit(true)
       await refreshNotes()
       showToast(message)
     } catch (error) {

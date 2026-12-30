@@ -95,7 +95,7 @@ def test_notifications_require_login(client, seeded):
 
 def test_list_returns_own_notifications_with_unread_count(client, db, seeded):
     first = notify(db, user_id="u_student", kind="join_request_result", title="第一条", body="")
-    second = notify(db, user_id="u_student", kind="group_notice", title="第二条", body="")
+    second = notify(db, user_id="u_student", kind="report_result", title="第二条", body="")
     # MySQL DATETIME 是秒级精度：同一秒写入的两条时间一样，排序会落到随机 id 上。
     # 这里给明确的不同时间，验证「最新在前」。
     first.created_at = datetime(2026, 1, 1, 10, 0, 0)
@@ -219,8 +219,21 @@ def test_group_notice_notifies_members_except_publisher(client, db, seeded):
     assert len(student_rows) == 1, f"成员应收到公告通知，实际 {len(student_rows)} 条"
     n = student_rows[0]
     assert n.kind == "group_notice"
-    assert "本周实验安排" in n.title
-    assert n.body == "周三下午实验室开放"
+    # 写入不再复制组名/标题/正文；通知只保存通用事件与引用
+    assert n.title == "小组发布了新公告"
+    assert n.body == ""
+    assert n.ref_type == "teacher_notice"
+    assert n.ref_id == r.json()["id"]
+
+    # 列表输出：通用事件 + 受控目标，成员当前可见时才给直达路径
+    listed = client.get("/api/notifications", headers=_login(client, seeded, "student"))
+    assert listed.status_code == 200
+    item = listed.json()["items"][0]
+    assert item["title"] == "小组发布了新公告"
+    assert item["body"] == ""
+    assert "本周实验安排" not in listed.text and "周三下午实验室开放" not in listed.text
+    assert item["target"]["available"] is True
+    assert item["target"]["path"] == f"/forum?group=TG-N1&notice={r.json()['id']}"
 
     teacher_rows = _notifications(db, "u_teacher")
     assert teacher_rows == [], "发布者自己不该收到自己的公告通知"
@@ -497,3 +510,43 @@ def test_leaving_group_revokes_notice_access_even_with_notification(client, db, 
     assert len(_notifications(db, "u_student")) == 1
     g = client.get("/api/forum/groups/TG-N1/notices", headers=h_student)
     assert g.status_code == 403, f"退组后不应能看公告，实际 {g.status_code}"
+
+    # 收件箱列表也不能再返回受限标题/正文；target 标为不可查看
+    listed = client.get("/api/notifications", headers=h_student)
+    assert listed.status_code == 200
+    assert "退组后不可见" not in listed.text and "内部公告" not in listed.text
+    item = listed.json()["items"][0]
+    assert item["title"] == "小组发布了新公告" and item["body"] == ""
+    assert item["target"]["available"] is False
+    assert "不可查看" in item["target"]["message"]
+
+def test_old_group_notice_copy_is_sanitized_in_list(client, db, seeded):
+    """历史副本（已存了组名/正文）在列表输出时也必须脱敏。"""
+    _seed_group(db)
+    h_teacher = _login(client, seeded, "teacher")
+    r = client.post(
+        "/api/forum/groups/TG-N1/notices",
+        json={"title": "旧通知敏感标题", "body": "旧通知敏感正文"},
+        headers=h_teacher,
+    )
+    assert r.status_code == 201
+    # 模拟旧版本写入的通知副本
+    notify(
+        db,
+        user_id="u_student",
+        kind="group_notice",
+        title="「通知测试小组」发布公告：旧通知敏感标题",
+        body="旧通知敏感正文",
+        link="/forum",
+        ref_type="teacher_notice",
+        ref_id=r.json()["id"],
+        dedupe_key="legacy_group_notice",
+    )
+    db.commit()
+    listed = client.get("/api/notifications", headers=_login(client, seeded, "student"))
+    assert listed.status_code == 200
+    assert "通知测试小组" not in listed.text
+    assert "旧通知敏感标题" not in listed.text and "旧通知敏感正文" not in listed.text
+    target = [i for i in listed.json()["items"] if i["ref_id"] == r.json()["id"]][0]["target"]
+    assert target["available"] is True
+    assert target["path"].startswith("/forum?group=TG-N1&notice=")

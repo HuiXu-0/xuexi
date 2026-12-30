@@ -6,6 +6,8 @@
  * 依赖方向：View → ViewModel → Model（Model 不感知 ViewModel / View）。
  */
 import { onMounted, ref, computed, watch, watchEffect } from "vue"
+import { featureStore } from '../../models/stores/features.js'
+import { useRoute } from "vue-router"
 import { forumGroupFilters, forumRules } from '../../models/data/pages.js'
 import { showToast } from '../../composables/useToast.js'
 import { openCustomDetail, openCreateForm } from '../../composables/useModal.js'
@@ -17,8 +19,9 @@ import { registerCreateSchema } from '../../models/stores/createBus.js'
 import { mapForumGroup, mapForumPost } from '../../models/services/resourceCard.js'
 
 export function useForumViewModel() {
+  const route = useRoute()
 
-  const localMode = import.meta.env.DEV
+  const localMode = computed(() => featureStore.forum_posting)
 
   const groupFilter = ref('all')
   const groupQuery = ref('')
@@ -37,10 +40,14 @@ export function useForumViewModel() {
     load: loadPosts,
   } = useApiList('/api/forum/posts')
 
-  onMounted(() => {
-    loadGroups()
-    loadPosts()
+  onMounted(async () => {
+    await Promise.all([loadGroups(), loadPosts()])
+    openFromQuery()
   })
+  watch(
+    () => [route.query.group, route.query.notice],
+    () => { openFromQuery() },
+  )
 
   /**
    * 别的组件（创建小组、发帖、加入小组）改了数据 → 重新拉列表。
@@ -77,6 +84,52 @@ export function useForumViewModel() {
   })
 
   const changing = ref(false)
+  let openedQueryKey = ''
+
+  /**
+   * 支持通知/分享直接定位：/forum?group=组号&notice=公告号。
+   * 公告内容按当前成员资格向服务端读取（退组后接口 403，前端只提示不可查看）。
+   */
+  async function openFromQuery() {
+    const groupId = typeof route.query.group === 'string' ? route.query.group.trim() : ''
+    const noticeId = typeof route.query.notice === 'string' ? route.query.notice.trim() : ''
+    if (!groupId) {
+      openedQueryKey = ''
+      return
+    }
+    const key = `${groupId}:${noticeId}`
+    if (openedQueryKey === key) return
+    openedQueryKey = key
+    let notices = []
+    try {
+      const data = await apiFetch(`/api/forum/groups/${encodeURIComponent(groupId)}/notices`)
+      notices = Array.isArray(data?.items) ? data.items : []
+    } catch (err) {
+      showToast(err?.message || '这条公告现已不可查看')
+      return
+    }
+    const group = allGroups.value.find((g) => g.groupId === groupId)
+    if (!group) {
+      showToast('该小组暂不可查看')
+      return
+    }
+    if (noticeId) {
+      const notice = notices.find((n) => n.id === noticeId)
+      if (!notice) {
+        showToast('这条公告现已不可查看')
+        return
+      }
+      openCustomDetail({
+        title: notice.title,
+        subtitle: `${group.title} · 小组公告`,
+        body: notice.body || '',
+        fields: group.rules.slice(0, 3).map((r, i) => [`组规 ${i + 1}`, r]),
+      })
+    } else {
+      showGroup(group)
+    }
+  }
+
   function showGroup(group, event) {
     openCustomDetail({
       title: group.title, subtitle: `${group.originLabel} · ${group.visibility}`,

@@ -12,6 +12,7 @@ import { authStore, currentNav, signOut } from '../../models/stores/auth.js'
 import { showToast } from '../../composables/useToast.js'
 import { useTheme, toggleTheme } from '../../composables/useTheme.js'
 import { apiFetch } from '../../models/services/api.js'
+import { resolveNotificationTarget } from '../../models/services/navigationTargets.js'
 
 export function useSiteHeaderViewModel() {
   const route = useRoute()
@@ -75,7 +76,9 @@ export function useSiteHeaderViewModel() {
         /* 已读失败不拦跳转 —— 用户点了就是要看 */
       }
     }
-    if (n.link) router.push(n.link)
+    const target = resolveNotificationTarget(n)
+    if (target.message) showToast(target.message)
+    router.push(target.path)
   }
 
   async function markAllNotificationsRead() {

@@ -6,21 +6,24 @@
  * 依赖方向：View → ViewModel → Model（Model 不感知 ViewModel / View）。
  */
 import { ref, computed, reactive, onMounted, onUnmounted, nextTick, watch } from "vue"
-import { useRouter } from "vue-router"
+import { useRouter, useRoute } from "vue-router"
 import { userRoles } from '../../models/data/dict.js'
-import { authStore } from '../../models/stores/auth.js'
+import { authStore, canAccess } from '../../models/stores/auth.js'
+import { featureStore, loadFeatures } from '../../models/stores/features.js'
+import { defaultLandingForRole, sanitizeInternalTarget } from '../../models/services/navigationTargets.js'
 import { API_BASE, apiFetch, loginAccount, registerAccount } from '../../models/services/api.js'
 import { showToast } from '../../composables/useToast.js'
 
 export function useLoginViewModel() {
   const router = useRouter()
+  const route = useRoute()
 
   /*
    * 本地开发默认显示演示账号与「登录/注册」切换；
    * 预览/演示部署可用 VITE_SHOW_DEMO_ACCOUNTS=true 显式打开同一套界面
    * （与后端 ALLOW_SEED_ACCOUNTS=true 配套）。正式环境不要开启。
    */
-  const localMode = import.meta.env.DEV || import.meta.env.VITE_SHOW_DEMO_ACCOUNTS === 'true'
+  const localMode = computed(() => featureStore.show_demo_accounts)
 
   /** 注册开关由后端策略决定（预览环境开放邮箱注册；正式试点关闭后隐藏注册入口） */
   const registrationEnabled = ref(import.meta.env.DEV)
@@ -56,13 +59,13 @@ export function useLoginViewModel() {
   const selectedRole = ref('student')
   const roleOptions = userRoles
 
-  /** 演示账号（种子数据创建，密码统一；预览构建显式开启后同样可用） */
-  const DEMO_ACCOUNTS = localMode ? {
+  /** 演示账号（种子数据创建，密码统一；是否显示由后端能力开关决定） */
+  const DEMO_ACCOUNTS = {
     student: 'student@campus.test',
     teacher: 'teacher@campus.test',
     admin: 'admin@campus.test',
-  } : {}
-  const DEMO_PASSWORD = localMode ? 'campus2026' : ''
+  }
+  const DEMO_PASSWORD = 'campus2026'
 
   /** 点演示账号卡片：把账号与密码填进表单 */
   function pickDemoAccount(r) {
@@ -444,8 +447,7 @@ export function useLoginViewModel() {
       } else {
         await loginAccount(identifier.value.trim(), password.value)
       }
-      const landing = landingFor(authStore.role)
-      router.push({ name: landing })
+      navigateAfterAuth()
     } catch (err) {
       const msg = err?.message || '操作失败，请稍后重试。'
       if (isRegister.value) {
@@ -459,11 +461,21 @@ export function useLoginViewModel() {
     }
   }
 
-  /** 按后端解析出的角色决定落地页 */
-  function landingFor(role) {
-    if (role === 'admin') return 'admin'
-    if (role === 'teacher') return 'teacher'
-    return 'home'
+  /**
+   * 登录/注册成功后的落点：优先回原站内目标（需已匹配路由且当前角色可访问），
+   * 否则按角色进入默认工作区。使用 replace，避免后退回登录页。
+   */
+  function navigateAfterAuth() {
+    const raw = typeof route.query.redirect === 'string' ? route.query.redirect : ''
+    const target = sanitizeInternalTarget(raw)
+    if (target) {
+      const resolved = router.resolve(target)
+      if (resolved.matched.length && resolved.name && canAccess(resolved.name)) {
+        router.replace(target)
+        return
+      }
+    }
+    router.replace({ name: defaultLandingForRole(authStore.role) })
   }
 
   /* ── 找回密码（V1.0 M16 账号恢复）────────────────────────────
@@ -542,12 +554,13 @@ export function useLoginViewModel() {
      * 不换任何 token，界面就变成了那个角色。现在角色由后端解析，
      * 想体验某个角色的界面，就必须真的用那个角色的账号登录。
      */
+    if (!featureStore.show_demo_accounts) return
     const account = DEMO_ACCOUNTS[selectedRole.value]
     if (!account) return
     submitting.value = true
     try {
       await loginAccount(account, DEMO_PASSWORD)
-      router.push({ name: landingFor(authStore.role) })
+      navigateAfterAuth()
     } catch (err) {
       setNotice('无法连接后端', err?.message || '请确认后端服务已启动。', true)
     } finally {
@@ -556,6 +569,7 @@ export function useLoginViewModel() {
   }
 
   onMounted(() => {
+    loadFeatures()
     loadRegistrationPolicy()
     try {
       const saved = localStorage.getItem('campus-auth-identifier')
