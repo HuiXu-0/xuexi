@@ -17,7 +17,7 @@ import {
 import { showToast } from '../../composables/useToast.js'
 import { openCreateForm } from '../../composables/useModal.js'
 import { createSchemas } from '../../models/data/createSchemas.js'
-import { useApiList } from '../../composables/useApiList.js'
+import { useServerResourceList } from '../../composables/useServerResourceList.js'
 import { mapResourceCard } from '../../models/services/resourceCard.js'
 
 export function useCompetitionsViewModel() {
@@ -28,12 +28,19 @@ export function useCompetitionsViewModel() {
   const status = ref('all')
   const query = ref('')
 
+  // 服务端筛选 q / category；信息状态（可信度）仍在本地按返回结果筛
   const {
-    items: backendItems,
-    error: listError,
+    rawItems: backendItems,
     loading: listLoading,
-    load: loadList,
-  } = useApiList('/api/resources?resource_type=competition&scope=published')
+    error: listError,
+    hasMore,
+    loadList,
+    loadMore,
+  } = useServerResourceList({
+    resourceType: 'competition',
+    filters: () => ({ q: query.value, category: category.value }),
+    limit: 100,
+  })
 
   onMounted(loadList)
 
@@ -41,13 +48,8 @@ export function useCompetitionsViewModel() {
   const allItems = computed(() => backendItems.value.map(card => mapResourceCard(card, 'competition')))
 
   const visible = computed(() => {
-    const q = query.value.trim().toLowerCase()
-    return allItems.value.filter((c) => {
-      const matchCat = category.value === 'all' || c.category === category.value
-      const matchStatus = status.value === 'all' || c.status === status.value
-      const matchQuery = !q || `${c.title} ${c.desc} ${c.keywords}`.toLowerCase().includes(q)
-      return matchCat && matchStatus && matchQuery
-    })
+    const st = status.value
+    return allItems.value.filter((c) => st === 'all' || c.status === st)
   })
 
   /** 空状态操作：清掉全部筛选条件 */

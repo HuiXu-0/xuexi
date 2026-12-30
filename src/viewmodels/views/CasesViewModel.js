@@ -19,6 +19,7 @@ import {
   recommendStates,
 } from '../../models/stores/caseAuth.js'
 import { useApiList } from '../../composables/useApiList.js'
+import { useServerResourceList } from '../../composables/useServerResourceList.js'
 import { apiFetch } from '../../models/services/api.js'
 import { registerCreateSchema } from '../../models/stores/createBus.js'
 import { authStore } from '../../models/stores/auth.js'
@@ -38,12 +39,18 @@ export function useCasesViewModel() {
   const category = ref('all')
   const query = ref('')
 
+  // 服务端筛选：q / category 走接口，超过一页的案例也能找到
   const {
-    items: backendItems,
-    error: listError,
+    rawItems: backendItems,
     loading: listLoading,
-    load: loadList,
-  } = useApiList('/api/resources?resource_type=project_case&scope=published')
+    error: listError,
+    hasMore,
+    loadList,
+    loadMore,
+  } = useServerResourceList({
+    resourceType: 'project_case',
+    filters: () => ({ q: query.value, category: category.value }),
+  })
 
   /**
    * 我收到的推荐申请（案例作者视角）。
@@ -65,14 +72,7 @@ export function useCasesViewModel() {
   watch(resourceRevision, loadList)
   const allCases = computed(() => backendItems.value.map(card => mapResourceCard(card, 'case')))
 
-  const visible = computed(() => {
-    const q = query.value.trim().toLowerCase()
-    return allCases.value.filter((c) => {
-      const matchCat = category.value === 'all' || c.category === category.value
-      const matchQuery = !q || `${c.title} ${c.desc} ${c.keywords}`.toLowerCase().includes(q)
-      return matchCat && matchQuery
-    })
-  })
+  const visible = computed(() => allCases.value)
 
   /** 空状态操作：清掉筛选与关键词 */
   function resetFilter() {

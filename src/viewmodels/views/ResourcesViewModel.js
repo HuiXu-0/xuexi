@@ -12,33 +12,31 @@ import { resourceFilters } from '../../models/data/pages.js'
 import { openCreateForm } from '../../composables/useModal.js'
 import { createSchemas } from '../../models/data/createSchemas.js'
 import { showToast } from '../../composables/useToast.js'
-import { useApiList } from '../../composables/useApiList.js'
+import { useServerResourceList } from '../../composables/useServerResourceList.js'
 import { mapResourceCard } from '../../models/services/resourceCard.js'
 
 export function useResourcesViewModel() {
   const category = ref('all')
   const query = ref('')
 
+  // 服务端筛选：关键词覆盖描述/来源，超过一页的数据也能找到
   const {
-    items: backendItems,
-    error: listError,
+    rawItems: backendItems,
     loading: listLoading,
-    load: loadList,
-  } = useApiList('/api/resources?resource_type=external_resource&scope=published')
+    error: listError,
+    hasMore,
+    loadList,
+    loadMore,
+  } = useServerResourceList({
+    resourceType: 'external_resource',
+    filters: () => ({ q: query.value, category: category.value }),
+  })
 
   onMounted(loadList)
 
   watch(resourceRevision, loadList)
   const allResources = computed(() => backendItems.value.map(card => mapResourceCard(card, 'resource')))
-
-  const visible = computed(() => {
-    const q = query.value.trim().toLowerCase()
-    return allResources.value.filter((r) => {
-      const matchCat = category.value === 'all' || r.category === category.value
-      const matchQuery = !q || `${r.title} ${r.desc} ${r.keywords}`.toLowerCase().includes(q)
-      return matchCat && matchQuery
-    })
-  })
+  const visible = computed(() => allResources.value)
 
   /** 空状态操作：清掉筛选与关键词 */
   function resetFilter() {

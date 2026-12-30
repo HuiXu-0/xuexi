@@ -139,7 +139,13 @@ for (const [file, label, apiPattern] of LIST_VIEWS) {
     continue
   }
   const text = fs.readFileSync(full, 'utf8')
-  if (!apiPattern.test(text)) {
+  // 列表页可通过共用组合式函数 useServerResourceList（内部调 /api/resources）做服务端筛选
+  const sharedList = path.join(root, 'src/composables/useServerResourceList.js')
+  const viaShared =
+    text.includes('useServerResourceList(') &&
+    fs.existsSync(sharedList) &&
+    /\/api\/resources/.test(fs.readFileSync(sharedList, 'utf8'))
+  if (!apiPattern.test(text) && !(apiPattern.source === '\\/api\\/resources' && viaShared)) {
     fail(
       `${label}列表页（${file}）从不调用后端列表接口 ${apiPattern} —— 后端写入的数据读不回来`,
     )
