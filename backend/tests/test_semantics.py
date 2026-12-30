@@ -190,7 +190,12 @@ def _make_goal_and_draft(client, db, seeded, title: str) -> tuple[str, dict]:
     r = client.post(
         "/api/agents/learning-plans/generate",
         headers=h,
-        json={"goal_id": gid, "required_skill_ids": [], "weekly_available_minutes": 360},
+        json={
+            "goal_id": gid,
+            # 未匹配方向时不再扩大到全部技能（批次 5）：测试显式给出目标能力项
+            "required_skill_ids": ["sk_probe_1", "sk_probe_2", "sk_probe_3"],
+            "weekly_available_minutes": 360,
+        },
     )
     assert r.status_code == 200, r.text
     return gid, r.json()["data"]["draft"]
