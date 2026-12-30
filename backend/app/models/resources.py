@@ -234,6 +234,10 @@ class ForumGroup(Base):
     scope_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     # 「仅邀请」加入模式的邀请码。开放加入 / 需审批 / 按课程开放都用不到。
     invite_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # 暂停接收新的加入申请（存量申请仍可处理）；负责人交接/退出前的保护
+    applications_paused: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, default=datetime.now, onupdate=datetime.now
     )

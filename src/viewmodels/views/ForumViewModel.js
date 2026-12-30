@@ -4,13 +4,21 @@
  * 契约（固定输出接口）：返回对象的键 = 模板可绑定的状态/动作。
  * View 只允许解构返回对象的键；内部实现可改，键名不随便动。
  * 依赖方向：View → ViewModel → Model（Model 不感知 ViewModel / View）。
+ *
+ * 批次 2（同学协作）：
+ *   - 默认「我的小组」，按 已加入 / 申请中 / 我管理 独立查询（/api/forum/groups/mine），
+ *     不受发现列表人数排名影响；
+ *   - 另有「发现小组」保留原筛选与搜索；
+ *   - 点小组进入站内小组空间（?group=，公告加 &notice=）：公告、组规、本人关系与操作；
+ *   - 本组负责人（含学生组长）可在组内查看并处理加入申请、暂停接收申请、移交负责人；
+ *     普通成员看不到审批操作。教师端工作台与这里共用同一审批规则。
  */
-import { onMounted, ref, computed, watch, watchEffect } from "vue"
+import { computed, nextTick, onMounted, ref, watch, watchEffect } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { featureStore } from '../../models/stores/features.js'
-import { useRoute } from "vue-router"
 import { forumGroupFilters, forumRules } from '../../models/data/pages.js'
 import { showToast } from '../../composables/useToast.js'
-import { openCustomDetail, openCreateForm } from '../../composables/useModal.js'
+import { openCreateForm } from '../../composables/useModal.js'
 import { createSchemas } from '../../models/data/createSchemas.js'
 import { useApiList } from '../../composables/useApiList.js'
 import { apiFetch } from '../../models/services/api.js'
@@ -20,14 +28,24 @@ import { mapForumGroup, mapForumPost } from '../../models/services/resourceCard.
 
 export function useForumViewModel() {
   const route = useRoute()
+  const router = useRouter()
 
   const localMode = computed(() => featureStore.forum_posting)
+
+  /** 我的小组 / 发现小组 两个视图 */
+  const viewMode = ref('mine')
+  const mineRelation = ref('joined')
+  const mineRelations = [
+    { value: 'joined', label: '已加入' },
+    { value: 'pending', label: '申请中' },
+    { value: 'managing', label: '我管理' },
+  ]
 
   const groupFilter = ref('all')
   const groupQuery = ref('')
   const postQuery = ref('')
 
-  /** 小组与帖子都从后端读 —— 论坛表早前有数据、种子也导入了，却没有任何读接口。 */
+  /** 发现列表（按可见范围过滤，按人数排序，最多 100 条） */
   const {
     items: backendGroups,
     error: groupListError, loading: groupsLoading,
@@ -40,30 +58,59 @@ export function useForumViewModel() {
     load: loadPosts,
   } = useApiList('/api/forum/posts')
 
-  onMounted(async () => {
-    await Promise.all([loadGroups(), loadPosts()])
-    openFromQuery()
-  })
-  watch(
-    () => [route.query.group, route.query.notice],
-    () => { openFromQuery() },
-  )
+  /** 我的小组：三种关系分别查询，互不依赖发现列表 */
+  const myGroupSets = ref({ joined: [], pending: [], managing: [] })
+  const myGroupsLoading = ref(false)
+  const myGroupsError = ref('')
 
-  /**
-   * 别的组件（创建小组、发帖、加入小组）改了数据 → 重新拉列表。
-   *
-   * 提交入口在全局的 `viewmodels/shared/createActions.js`，列表在这里 ——
-   * 两边互相拿不到引用，所以用 `forumBus` 的版本号做信号。
-   */
-  watch(
-    () => forumBus.dataVersion,
-    () => {
-      loadGroups()
-      loadPosts()
+  async function loadMine() {
+    myGroupsLoading.value = true
+    myGroupsError.value = ''
+    try {
+      const relations = ['joined', 'pending', 'managing']
+      const results = await Promise.all(
+        relations.map((rel) =>
+          apiFetch(`/api/forum/groups/mine?relation=${rel}&limit=50`)
+        )
+      )
+      const next = { joined: [], pending: [], managing: [] }
+      relations.forEach((rel, index) => {
+        const items = Array.isArray(results[index]?.items) ? results[index].items : []
+        next[rel] = items.map(mapForumGroup)
+      })
+      myGroupSets.value = next
+    } catch (err) {
+      myGroupsError.value = err?.message || '我的小组加载失败'
+    } finally {
+      myGroupsLoading.value = false
     }
-  )
+  }
+
+  const myGroups = computed(() => myGroupSets.value[mineRelation.value] || [])
+  const myGroupCounts = computed(() => ({
+    joined: myGroupSets.value.joined.length,
+    pending: myGroupSets.value.pending.length,
+    managing: myGroupSets.value.managing.length,
+  }))
 
   const allGroups = computed(() => backendGroups.value.map(mapForumGroup))
+
+  /** 组号 → 小组（优先用「我的小组」里的版本，带本人关系与管理信息） */
+  const groupById = computed(() => {
+    const map = new Map()
+    const lists = [
+      myGroupSets.value.managing,
+      myGroupSets.value.joined,
+      myGroupSets.value.pending,
+      allGroups.value,
+    ]
+    for (const list of lists) {
+      for (const g of list) {
+        if (g.groupId && !map.has(g.groupId)) map.set(g.groupId, g)
+      }
+    }
+    return map
+  })
 
   const visibleGroups = computed(() => {
     const q = groupQuery.value.trim().toLowerCase()
@@ -83,73 +130,235 @@ export function useForumViewModel() {
     )
   })
 
+  /* ---------- 小组空间（站内，不再只用弹窗） ---------- */
+  const activeGroupId = ref('')
+  const activeNoticeId = ref('')
+  const activeNotices = ref([])
+  const noticesLoading = ref(false)
+  const noticesError = ref('')
+  const activeRequests = ref([])
+  const requestsError = ref('')
+  const members = ref([])
+  const transferTarget = ref('')
+  const handlingId = ref('')
   const changing = ref(false)
   let openedQueryKey = ''
 
+  const activeGroup = computed(() =>
+    activeGroupId.value ? groupById.value.get(activeGroupId.value) || null : null
+  )
+  const isActiveOwner = computed(() => activeGroup.value?.myRole === 'owner')
+  const transferCandidates = computed(() => {
+    const g = activeGroup.value
+    if (!g) return []
+    return members.value.filter(
+      (m) => m.user_id && m.user_id !== g.creatorId && m.role !== 'owner'
+    )
+  })
+
+  /** 申请进度文案：不展示内部编号，只说明在等谁处理 */
+  function pendingStatusLabel(group) {
+    return group?.teacherCreated ? '等待负责教师处理' : '等待本组组长处理'
+  }
+
+  async function loadGroupSpace(group) {
+    const gid = group.groupId
+    noticesError.value = ''
+    requestsError.value = ''
+    activeNotices.value = []
+    activeRequests.value = []
+    members.value = []
+
+    const canReadNotices = group.membership === 'joined' || group.canManage
+    if (canReadNotices) {
+      noticesLoading.value = true
+      try {
+        const data = await apiFetch(`/api/forum/groups/${encodeURIComponent(gid)}/notices`)
+        if (activeGroupId.value === gid) {
+          activeNotices.value = Array.isArray(data?.items) ? data.items : []
+        }
+      } catch (err) {
+        if (activeGroupId.value === gid) {
+          noticesError.value = err?.message || '公告读取失败'
+        }
+      } finally {
+        if (activeGroupId.value === gid) noticesLoading.value = false
+      }
+    }
+
+    if (group.canManage) {
+      try {
+        const [reqData, memData] = await Promise.all([
+          apiFetch(`/api/forum/groups/${encodeURIComponent(gid)}/requests`),
+          apiFetch(`/api/forum/groups/${encodeURIComponent(gid)}/members`),
+        ])
+        if (activeGroupId.value === gid) {
+          activeRequests.value = Array.isArray(reqData?.items) ? reqData.items : []
+          members.value = Array.isArray(memData?.items) ? memData.items : []
+        }
+      } catch (err) {
+        if (activeGroupId.value === gid) {
+          requestsError.value = err?.message || '申请列表读取失败'
+        }
+      }
+    }
+  }
+
+  function scrollToSpace() {
+    nextTick(() => {
+      const el = typeof document !== 'undefined' ? document.getElementById('groupSpace') : null
+      el?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+    })
+  }
+
   /**
-   * 支持通知/分享直接定位：/forum?group=组号&notice=公告号。
-   * 公告内容按当前成员资格向服务端读取（退组后接口 403，前端只提示不可查看）。
+   * 进入某个小组：写入 ?group= 由路由查询统一驱动状态；
+   * 这样通知里的 /forum?group=组号&notice=公告号 与点击进入走同一条路径。
    */
+  function selectGroup(group) {
+    if (!group?.groupId) return
+    if (route.query.group === group.groupId) return
+    const query = { ...route.query, group: group.groupId }
+    delete query.notice
+    router.replace({ name: 'forum', query })
+  }
+
+  function closeGroupSpace() {
+    const query = { ...route.query }
+    delete query.group
+    delete query.notice
+    router.replace({ name: 'forum', query })
+  }
+
+  /** 按 ?group= / ?notice= 打开小组空间（含通知直达公告） */
   async function openFromQuery() {
     const groupId = typeof route.query.group === 'string' ? route.query.group.trim() : ''
     const noticeId = typeof route.query.notice === 'string' ? route.query.notice.trim() : ''
     if (!groupId) {
       openedQueryKey = ''
+      activeGroupId.value = ''
+      activeNoticeId.value = ''
+      activeNotices.value = []
+      activeRequests.value = []
+      members.value = []
+      noticesError.value = ''
+      requestsError.value = ''
       return
     }
     const key = `${groupId}:${noticeId}`
     if (openedQueryKey === key) return
-    openedQueryKey = key
-    let notices = []
-    try {
-      const data = await apiFetch(`/api/forum/groups/${encodeURIComponent(groupId)}/notices`)
-      notices = Array.isArray(data?.items) ? data.items : []
-    } catch (err) {
-      showToast(err?.message || '这条公告现已不可查看')
-      return
-    }
-    const group = allGroups.value.find((g) => g.groupId === groupId)
+    const group = groupById.value.get(groupId)
     if (!group) {
       showToast('该小组暂不可查看')
       return
     }
+    openedQueryKey = key
+    activeGroupId.value = groupId
+    activeNoticeId.value = noticeId
+    await loadGroupSpace(group)
     if (noticeId) {
-      const notice = notices.find((n) => n.id === noticeId)
-      if (!notice) {
+      const readable = group.membership === 'joined' || group.canManage
+      if (!readable || !activeNotices.value.some((n) => n.id === noticeId)) {
         showToast('这条公告现已不可查看')
-        return
+        activeNoticeId.value = ''
       }
-      openCustomDetail({
-        title: notice.title,
-        subtitle: `${group.title} · 小组公告`,
-        body: notice.body || '',
-        fields: group.rules.slice(0, 3).map((r, i) => [`组规 ${i + 1}`, r]),
-      })
-    } else {
-      showGroup(group)
     }
+    scrollToSpace()
   }
 
-  function showGroup(group, event) {
-    openCustomDetail({
-      title: group.title, subtitle: `${group.originLabel} · ${group.visibility}`,
-      body: group.desc,
-      fields: group.rules.map((rule, i) => [`组规 ${i + 1}`, rule]),
-      note: group.notices.map(n => `${n.title}：${n.body}`).join('\n'),
-    }, event)
+  onMounted(async () => {
+    await Promise.all([loadGroups(), loadPosts(), loadMine()])
+    openFromQuery()
+  })
+  watch(
+    () => [route.query.group, route.query.notice],
+    () => { openFromQuery() },
+  )
+
+  /**
+   * 别的组件（创建小组、发帖）改了数据 → 重新拉列表。
+   * 提交入口在全局的 `viewmodels/shared/createActions.js`，两边用 forumBus 版本号做信号。
+   */
+  watch(
+    () => forumBus.dataVersion,
+    () => { refreshAll() }
+  )
+
+  async function refreshAll() {
+    await Promise.all([loadGroups(), loadMine(), loadPosts()])
+    const g = activeGroup.value
+    if (g) await loadGroupSpace(g)
   }
+
   async function changeMembership(group, leave = false) {
     if (changing.value || (leave && !window.confirm(`确定退出「${group.title}」吗？`))) return
     changing.value = true
     try {
       const path = `/api/forum/groups/${encodeURIComponent(group.groupId)}/members`
-      const res = await apiFetch(leave ? `${path}/me` : path,
-        leave ? { method: 'DELETE' } : { method: 'POST', body: { reason: '' } })
+      const res = await apiFetch(
+        leave ? `${path}/me` : path,
+        leave ? { method: 'DELETE' } : { method: 'POST', body: { reason: '' } }
+      )
       showToast(res.message || (leave ? '已退出小组' : '已提交'))
+      await refreshAll()
     } catch (err) {
       showToast(err?.message || '操作未确认，请刷新后查看')
+      await refreshAll()
     } finally {
-      await Promise.all([loadGroups(), loadPosts()])
+      changing.value = false
+    }
+  }
+
+  /** 本组负责人处理加入申请（学生组长与教师工作台同一规则） */
+  async function handleRequest(req, approved) {
+    const group = activeGroup.value
+    if (!group || handlingId.value) return
+    handlingId.value = req.id
+    try {
+      const data = await apiFetch(
+        `/api/forum/groups/${encodeURIComponent(group.groupId)}/requests/${encodeURIComponent(req.id)}/handle`,
+        { method: 'POST', body: { approved, reason: '' } }
+      )
+      showToast(data.message || (approved ? '已批准加入申请。' : '已拒绝该申请。'))
+    } catch (err) {
+      showToast(err?.message || '处理失败，申请未被修改')
+    } finally {
+      handlingId.value = ''
+      await refreshAll()
+    }
+  }
+
+  async function togglePause(group) {
+    if (!group || changing.value) return
+    changing.value = true
+    try {
+      const data = await apiFetch(
+        `/api/forum/groups/${encodeURIComponent(group.groupId)}/applications-pause`,
+        { method: 'POST', body: { paused: !group.applicationsPaused } }
+      )
+      showToast(data.message || '已更新申请设置。')
+      await refreshAll()
+    } catch (err) {
+      showToast(err?.message || '操作失败，请稍后重试')
+    } finally {
+      changing.value = false
+    }
+  }
+
+  async function transferOwner(group) {
+    if (!group || !transferTarget.value || changing.value) return
+    changing.value = true
+    try {
+      const data = await apiFetch(
+        `/api/forum/groups/${encodeURIComponent(group.groupId)}/transfer`,
+        { method: 'POST', body: { user_id: transferTarget.value } }
+      )
+      transferTarget.value = ''
+      showToast(data.message || '已移交负责人。')
+      await refreshAll()
+    } catch (err) {
+      showToast(err?.message || '移交失败，请稍后重试')
+    } finally {
       changing.value = false
     }
   }
@@ -163,13 +372,7 @@ export function useForumViewModel() {
 
   /**
    * 发帖表单的动态 schema ——「所属小组」的选项来自后端的真实小组列表。
-   *
-   * 早前这里写死了三个（嵌入式 / 编程基础 / 项目实践），于是新建的小组
-   * 在表单里根本选不到。
-   *
-   * 注意：论坛页工具栏上的「发布讨论」按钮走的是 App.vue 的**全局委托**，
-   * 不经过这里 —— 所以动态 schema 同时挂到 `forumBus.postSchema`，
-   * 由全局委托取用（否则那条主路径还用着写死的选项）。
+   * 论坛页工具栏上的「发布讨论」走 App.vue 的全局委托，所以 schema 挂到 createBus。
    */
   function buildPostSchema() {
     const base = createSchemas.post
@@ -183,7 +386,6 @@ export function useForumViewModel() {
     }
   }
 
-  /* 小组列表变化 → 更新动态 schema */
   watchEffect(() => {
     registerCreateSchema('post', buildPostSchema())
   })
@@ -194,9 +396,17 @@ export function useForumViewModel() {
 
   return {
     localMode,
+    viewMode,
+    mineRelation,
+    mineRelations,
     groupFilter,
     groupQuery,
     postQuery,
+    myGroups,
+    myGroupCounts,
+    myGroupsLoading,
+    myGroupsError,
+    loadMine,
     groupListError,
     groupsLoading,
     loadGroups,
@@ -205,9 +415,25 @@ export function useForumViewModel() {
     loadPosts,
     visibleGroups,
     visiblePosts,
+    activeGroup,
+    activeNoticeId,
+    activeNotices,
+    noticesLoading,
+    noticesError,
+    activeRequests,
+    requestsError,
+    transferTarget,
+    handlingId,
+    isActiveOwner,
+    transferCandidates,
     changing,
-    showGroup,
+    pendingStatusLabel,
+    selectGroup,
+    closeGroupSpace,
     changeMembership,
+    handleRequest,
+    togglePause,
+    transferOwner,
     resetGroupFilter,
     openCreatePost,
     forumGroupFilters,

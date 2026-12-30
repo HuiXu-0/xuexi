@@ -29,6 +29,7 @@ from app.models.users import UserRole, Role
 
 from app.api.deps import CurrentUser, DbSession
 from app.models.resources import ForumGroup, ForumGroupMember, ForumPost
+from app.services import group_service
 
 router = APIRouter(prefix="/api/forum", tags=["forum"])
 
@@ -69,9 +70,13 @@ def list_groups(ctx: CurrentUser, db: DbSession) -> dict[str, Any]:
         ForumGroup.member_count.desc(), ForumGroup.created_at.desc()
     ).limit(100)).all()
     ids = [g.id for g in rows]
-    joined = set(db.scalars(select(ForumGroupMember.group_id).where(
-        ForumGroupMember.user_id == ctx.user_id, ForumGroupMember.group_id.in_(ids)
-    ))) if ctx.user_id else set()
+    member_roles = {
+        m.group_id: m.role
+        for m in db.execute(select(ForumGroupMember).where(
+            ForumGroupMember.user_id == ctx.user_id, ForumGroupMember.group_id.in_(ids)
+        )).scalars().all()
+    } if ctx.user_id else {}
+    joined = set(member_roles.keys())
     joined.update(g.id for g in rows if g.creator_id and g.creator_id == ctx.user_id)
     pending = set(db.scalars(select(ForumJoinRequest.group_id).where(
         ForumJoinRequest.applicant_id == ctx.user_id, ForumJoinRequest.group_id.in_(ids),
@@ -100,6 +105,11 @@ def list_groups(ctx: CurrentUser, db: DbSession) -> dict[str, Any]:
             "can_leave": g.id in joined and g.creator_id != ctx.user_id,
             "teacher_created": g.creator_id in teachers,
             "membership": "joined" if g.id in joined else "pending" if g.id in pending else "none",
+            "my_role": member_roles.get(g.id) or ("owner" if g.creator_id and g.creator_id == ctx.user_id else ""),
+            "can_manage": group_service.can_manage_group(ctx, g),
+            "applications_paused": bool(g.applications_paused),
+            "status": g.status,
+            "goal": g.goal or "",
             "notices": notices.get(g.id, []),
             "join_policy": g.join_policy,
             "visibility": g.visibility,

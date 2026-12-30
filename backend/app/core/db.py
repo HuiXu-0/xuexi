@@ -44,6 +44,7 @@ COLUMN_ADDITIONS: list[tuple[str, str, str]] = [
     ("forum_groups", "icon", "VARCHAR(64) NULL"),
     ("forum_groups", "scope_text", "TEXT NULL"),
     ("forum_groups", "invite_code", "VARCHAR(32) NULL"),
+    ("forum_groups", "applications_paused", "TINYINT(1) NOT NULL DEFAULT 0"),
     (
         "forum_groups",
         "updated_at",

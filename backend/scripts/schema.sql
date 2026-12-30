@@ -228,6 +228,7 @@ CREATE TABLE IF NOT EXISTS forum_groups (
   icon         VARCHAR(64)  NULL,
   scope_text   TEXT         NULL,
   invite_code VARCHAR(32)  NULL,
+  applications_paused TINYINT(1) NOT NULL DEFAULT 0,
   updated_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),

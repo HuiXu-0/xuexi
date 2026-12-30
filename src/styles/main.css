@@ -896,6 +896,8 @@
   .page-stat span { display: block; font-size: var(--fs-list-meta); color: var(--text-faint); }
   .page-stat strong { display: block; font-size: 28px; margin: 10px 0 6px; letter-spacing: -.04em; }
   .page-stat small { font-size: var(--fs-list-meta); color: var(--text-soft); line-height: 1.6; }
+  /* 通知/分享直达的公告：同组多公告时高亮目标条目 */
+  .page-list-row.notice-focus { border-color: color-mix(in srgb, var(--green) 35%, var(--line)); background: var(--surface-tint); }
   .page-callout { display: flex; gap: 11px; align-items: flex-start; border: 1px solid var(--line); border-radius: 13px; padding: 16px 18px; background: var(--surface-soft); color: var(--text-soft); font-size: var(--fs-list-body); line-height: 1.85; margin: 18px 0; }
   .page-callout .icon { color: var(--green); flex: 0 0 auto; }
   .page-actions { display: flex; flex-wrap: wrap; gap: 9px; align-items: center; }

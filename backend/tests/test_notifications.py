@@ -142,7 +142,8 @@ def test_join_request_approve_notifies_applicant(client, db, seeded):
     assert n.kind == "join_request_result"
     assert "已通过" in n.title
     assert n.body == "欢迎加入"
-    assert n.link == "/forum"
+    # 批准后的通知直接定位到该小组（组内空间），拒绝仍回 /forum 查看本人结果
+    assert n.link == "/forum?group=TG-N1"
     assert n.dedupe_key == "join_request:JR-N1"
 
 

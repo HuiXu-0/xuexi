@@ -45,7 +45,9 @@ from app.models.teacher_ops import (
     TeacherQuestion,
 )
 from app.models.users import User
+from app.services import group_service
 from app.services.audit_service import record_audit
+from app.services.group_service import GroupActionError
 from app.services.notification_service import notify
 
 router = APIRouter(prefix="/api/teacher", tags=["teacher"])
@@ -109,17 +111,12 @@ def _day(value: datetime | None) -> str | None:
 # 小组
 # ══════════════════════════════════════════════════════════════
 def _group_visible(ctx, group) -> bool:
-    """教师能否管理这个小组。
+    """教师能否管理这个小组（与论坛组内审批共用一套判定）。
 
-    管理员全部可见；教师只能看到**自己创建的**，
-    或能力位范围（scope_grant.group_ids）里明确授权给自己的。
+    管理员全部可见；教师/负责人只能看到自己创建或能力位范围
+    （scope_grant.group_ids）里明确授权给自己的小组。
     """
-    if ctx.is_admin:
-        return True
-    if group.creator_id and group.creator_id == ctx.user_id:
-        return True
-    scope = ctx.capability_scope("group_owner")
-    return group.id in (scope.get("group_ids") or [])
+    return group_service.can_manage_group(ctx, group)
 
 
 def _managed_group_ids(ctx):
@@ -217,26 +214,11 @@ def list_join_requests(
     if not _group_visible(ctx, group):
         raise HTTPException(status_code=403, detail="无权查看该小组的申请")
 
-    stmt = select(ForumJoinRequest).where(ForumJoinRequest.group_id == group_id)
-    if status:
-        stmt = stmt.where(ForumJoinRequest.status == status)
-    rows = db.execute(stmt.order_by(ForumJoinRequest.created_at.desc())).scalars().all()
-
+    rows = group_service.list_join_requests(db, group_id, status)
     return {
         "total": len(rows),
         "group": {"id": group.id, "title": group.name},
-        "items": [
-            {
-                "id": r.id,
-                "groupId": r.group_id,
-                "groupTitle": group.name,
-                "applicant": r.applicant_name or "匿名同学",
-                "reason": r.reason or "",
-                "appliedAt": _day(r.created_at),
-                "status": r.status,
-            }
-            for r in rows
-        ],
+        "items": [group_service.join_request_payload(r, group) for r in rows],
     }
 
 
@@ -275,65 +257,14 @@ def handle_join_request(
     if not _group_visible(ctx, group):
         raise HTTPException(status_code=403, detail="无权处理该小组的申请")
     req = db.get(ForumJoinRequest, request_id, with_for_update=True, populate_existing=True)
-    if req is None or req.group_id != group_id:
-        raise HTTPException(status_code=404, detail="申请不存在")
-    if req.status != "pending":
-        raise HTTPException(status_code=409, detail=f"该申请已被处理（当前状态 {req.status}）")
-
-    if payload.approved:
-        if group.status != "active":
-            raise HTTPException(status_code=409, detail="小组已归档，不能批准加入。")
-        applicant = db.get(User, req.applicant_id) if req.applicant_id else None
-        if not applicant or applicant.status != "active":
-            raise HTTPException(status_code=409, detail="申请未关联有效账号，请联系申请人重新提交。")
-        member = db.scalar(select(ForumGroupMember).where(
-            ForumGroupMember.group_id == group_id, ForumGroupMember.user_id == applicant.id
-        ).with_for_update())
-        if member is None:
-            db.add(ForumGroupMember(
-                id=f"{group_id}:{applicant.id}", group_id=group_id, user_id=applicant.id,
-            ))
-            group.member_count += 1
-    req.status = "approved" if payload.approved else "rejected"
-    req.handled_by = ctx.user_id
-    req.handled_at = datetime.now()
-    # 通知申请人处理结果（设计书 §10.5）。**要在 record_audit 之前**：
-    # record_audit 内部会 commit —— 之后再 add 的通知会跟着会话关闭丢掉。
-    notify(
-        db,
-        user_id=req.applicant_id,
-        kind="join_request_result",
-        title=f"加入「{group.name}」的申请{'已通过' if payload.approved else '未通过'}",
-        body=(payload.reason or "").strip()
-        or (
-            "审批通过，可以进入小组查看公告与讨论。"
-            if payload.approved
-            else "本次申请未通过。"
-        ),
-        link="/forum",
-        ref_type="forum_group",
-        ref_id=group_id,
-        dedupe_key=f"join_request:{req.id}",
-    )
-
-    # 审计与成员关系、人数、申请结果一起提交。
-    record_audit(
-        db,
-        actor_type="user",
-        actor_id=ctx.user_id,
-        action="group.join_request_handle",
-        target_type="forum_group",
-        target_id=group_id,
-        reason=payload.reason or "未填写理由",
-        result=f"{req.applicant_name or '匿名同学'} → {req.status}",
-    )
-
-    return {
-        "id": req.id,
-        "status": req.status,
-        "member_count": group.member_count,
-        "message": "已批准加入申请。" if payload.approved else "已拒绝该申请。",
-    }
+    # 与组内审批共用同一事务：申请状态、成员、人数、通知、审计一起提交
+    try:
+        return group_service.handle_join_request(
+            db, ctx=ctx, group=group, req=req,
+            approved=payload.approved, reason=payload.reason,
+        )
+    except GroupActionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
 # ══════════════════════════════════════════════════════════════

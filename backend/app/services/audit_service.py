@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from app.models.audit import AuditEvent
 
 
-def record_audit(
+def build_audit_event(
     db: Session,
     *,
     actor_type: str,
@@ -33,11 +33,11 @@ def record_audit(
     trace_id: str | None = None,
     extra: dict[str, Any] | None = None,
 ) -> AuditEvent:
-    """写一条审计记录。
+    """构造并 add 一条审计记录，**不提交**。
 
-    设计书 §10.1 的字段清单：
-    actor_type / actor_id / action / target_type / target_id /
-    reason / result / case_no / trace_id / detail / created_at
+    用于需要「业务结果 + 通知 + 审计」同一事务提交的调用方
+    （如小组入组审批）：由调用方统一 commit，失败一起回滚。
+    其余场景直接用 record_audit 即可。
     """
     event = AuditEvent(
         id=str(uuid.uuid4()),
@@ -56,6 +56,42 @@ def record_audit(
         created_at=datetime.now(),
     )
     db.add(event)
+    return event
+
+
+def record_audit(
+    db: Session,
+    *,
+    actor_type: str,
+    actor_id: str | None,
+    action: str,
+    target_type: str,
+    target_id: str | None,
+    reason: str = "",
+    result: str = "",
+    case_no: str | None = None,
+    trace_id: str | None = None,
+    extra: dict[str, Any] | None = None,
+) -> AuditEvent:
+    """写一条审计记录并立即提交。
+
+    设计书 §10.1 的字段清单：
+    actor_type / actor_id / action / target_type / target_id /
+    reason / result / case_no / trace_id / detail / created_at
+    """
+    event = build_audit_event(
+        db,
+        actor_type=actor_type,
+        actor_id=actor_id,
+        action=action,
+        target_type=target_type,
+        target_id=target_id,
+        reason=reason,
+        result=result,
+        case_no=case_no,
+        trace_id=trace_id,
+        extra=extra,
+    )
     # 审计必须立即落库：即使业务事务回滚，审计也说明"曾尝试过"
     db.commit()
     db.refresh(event)
