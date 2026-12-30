@@ -18,15 +18,18 @@ import { showToast } from '../../composables/useToast.js'
 import { openCreateForm } from '../../composables/useModal.js'
 import { createSchemas } from '../../models/data/createSchemas.js'
 import { useServerResourceList } from '../../composables/useServerResourceList.js'
+import { useRouteFilters } from '../../composables/useRouteFilters.js'
 import { mapResourceCard } from '../../models/services/resourceCard.js'
 
 export function useCompetitionsViewModel() {
 
   const localMode = computed(() => featureStore.competition_submission)
 
-  const category = ref('all')
-  const status = ref('all')
-  const query = ref('')
+  // 筛选与路由查询同步（含信息状态）：刷新、后退、分享链接都能恢复
+  const { category, query, status } = useRouteFilters({
+    categories: competitionFilters.map((f) => f.value).filter((v) => v !== 'all'),
+    statuses: competitionStatusOptions.map((o) => o.value).filter((v) => v !== 'all'),
+  })
 
   // 服务端筛选 q / category；信息状态（可信度）仍在本地按返回结果筛
   const {

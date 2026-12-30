@@ -13,11 +13,14 @@ import { openCreateForm } from '../../composables/useModal.js'
 import { createSchemas } from '../../models/data/createSchemas.js'
 import { showToast } from '../../composables/useToast.js'
 import { useServerResourceList } from '../../composables/useServerResourceList.js'
+import { useRouteFilters } from '../../composables/useRouteFilters.js'
 import { mapResourceCard } from '../../models/services/resourceCard.js'
 
 export function useResourcesViewModel() {
-  const category = ref('all')
-  const query = ref('')
+  // 筛选与路由查询同步：刷新、后退、分享链接都能恢复
+  const { category, query } = useRouteFilters({
+    categories: resourceFilters.map((f) => f.value).filter((v) => v !== 'all'),
+  })
 
   // 服务端筛选：关键词覆盖描述/来源，超过一页的数据也能找到
   const {

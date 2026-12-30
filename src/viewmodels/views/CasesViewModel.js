@@ -20,6 +20,7 @@ import {
 } from '../../models/stores/caseAuth.js'
 import { useApiList } from '../../composables/useApiList.js'
 import { useServerResourceList } from '../../composables/useServerResourceList.js'
+import { useRouteFilters } from '../../composables/useRouteFilters.js'
 import { apiFetch } from '../../models/services/api.js'
 import { registerCreateSchema } from '../../models/stores/createBus.js'
 import { authStore } from '../../models/stores/auth.js'
@@ -36,8 +37,10 @@ export function useCasesViewModel() {
     { value: 'ask', label: '待确认' },
   ]
 
-  const category = ref('all')
-  const query = ref('')
+  // 筛选与路由查询同步：刷新、后退、分享链接都能恢复
+  const { category, query } = useRouteFilters({
+    categories: caseFilters.map((f) => f.value).filter((v) => v !== 'all'),
+  })
 
   // 服务端筛选：q / category 走接口，超过一页的案例也能找到
   const {
