@@ -62,6 +62,7 @@ COLUMN_ADDITIONS: list[tuple[str, str, str]] = [
     ("resources", "cover_title", "VARCHAR(80) NULL"),
     ("resources", "cover_template", "VARCHAR(32) NULL"),
     ("resources", "cover_url", "VARCHAR(500) NULL"),
+    ("resources", "published_version", "INT NULL"),
 ]
 
 
@@ -108,6 +109,35 @@ def ensure_columns(db: Session) -> list[str]:
             "KEY ix_notifications_user_created (user_id, created_at), "
             "CONSTRAINT fk_notifications_user FOREIGN KEY (user_id) "
             "REFERENCES users(id) ON DELETE CASCADE"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+        )
+    )
+    # 笔记版本表（已发布版/工作稿分离）：旧库启动自动补建
+    db.execute(
+        text(
+            "CREATE TABLE IF NOT EXISTS resource_note_versions ("
+            "id VARCHAR(128) NOT NULL, "
+            "resource_id VARCHAR(64) NOT NULL, "
+            "version INT NOT NULL, "
+            "title VARCHAR(255) NOT NULL, "
+            "summary TEXT NULL, "
+            "body TEXT NOT NULL, "
+            "cover_title VARCHAR(80) NULL, "
+            "cover_template VARCHAR(32) NULL, "
+            "cover_url VARCHAR(500) NULL, "
+            "visibility VARCHAR(32) NOT NULL DEFAULT 'campus', "
+            "license_code VARCHAR(32) NOT NULL DEFAULT 'all_rights_reserved', "
+            "source_note VARCHAR(255) NULL, "
+            "tags TEXT NOT NULL, "
+            "state VARCHAR(24) NOT NULL DEFAULT 'draft', "
+            "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+            "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, "
+            "submitted_at DATETIME NULL, "
+            "published_at DATETIME NULL, "
+            "PRIMARY KEY (id), "
+            "UNIQUE KEY uq_note_version (resource_id, version), "
+            "CONSTRAINT fk_note_versions_resource FOREIGN KEY (resource_id) "
+            "REFERENCES resources(id) ON DELETE CASCADE"
             ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
         )
     )

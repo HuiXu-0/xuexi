@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app.api.v1 import admin_views, teacher_views
+from app.services import group_service
 from app.core.config import get_settings
 from app.main import app
 from app.models import (ForumGroup, ForumGroupMember, ForumJoinRequest, ForumPost,
@@ -122,7 +123,8 @@ def test_group_isolation_approval_rollback_and_leave(db, seeded, monkeypatch):
         rid = api.post(base + '/members', headers=student, json={}).json()['request_id']
         path = f'/api/teacher/groups/lab/requests/{rid}/handle'
         with monkeypatch.context() as patch:
-            patch.setattr(teacher_views, 'record_audit', fail_audit)
+            # 审批事务已抽到 group_service：审计与业务同事务提交
+            patch.setattr(group_service, 'build_audit_event', fail_audit)
             assert api.post(path, headers=teacher, json={'approved': True}).status_code == 503
         assert db.get(ForumJoinRequest, rid).status == 'pending'
         assert db.get(ForumGroup, 'lab').member_count == 0

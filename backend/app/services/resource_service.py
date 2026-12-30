@@ -24,6 +24,7 @@ from app.models.resources import (
     ResourceOfficialNotice,
     ResourceProjectCase,
 )
+from app.services import note_version_service
 from app.services.permission_service import (
     SCOPE_ALL,
     SCOPE_MINE,
@@ -74,6 +75,10 @@ def build_resource_card(
         "license_code": resource.license_code,
         "status": resource.status,
         "version": resource.version,
+        # 双版本：published_version 是读者看到的版本；version 是作者当前工作版本号
+        "published_version": resource.published_version,
+        "working_version": resource.version,
+        "has_unpublished_changes": False,
         "difficulty": resource.difficulty,
         "updated_at": resource.updated_at.isoformat() if resource.updated_at else None,
         "published_at": (
@@ -193,4 +198,17 @@ def list_resources(
         .scalars()
         .all()
     )
-    return build_cards(db, ctx, list(rows)), int(total)
+    cards = build_cards(db, ctx, list(rows))
+    if scope == SCOPE_MINE:
+        # 作者的「我的内容」：展示并编辑当前工作稿（读者仍看到已发布版本）
+        works = note_version_service.latest_work_by_resource(
+            db, [c["resource_id"] for c in cards if c.get("resource_type") == "platform_note"]
+        )
+        if works:
+            cards = [
+                note_version_service.overlay_card(c, works[c["resource_id"]])
+                if c.get("resource_type") == "platform_note" and c["resource_id"] in works
+                else c
+                for c in cards
+            ]
+    return cards, int(total)

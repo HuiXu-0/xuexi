@@ -66,6 +66,7 @@ const { category, query, savedNotes, savedResourceIds, savedBusy, savedReady, sa
           <p>{{ note.summary || '尚未填写摘要。' }}</p>
           <div class="admin-item-meta">
             <span class="admin-item-chip">{{ noteStatuses[note.status] || note.status }}</span>
+            <span v-if="note.has_unpublished_changes && note.published_version" class="admin-item-chip">读者仍看到第 {{ note.published_version }} 版</span>
             <span class="admin-item-chip">版本 v{{ note.version || 1 }}</span>
           </div>
         </div>

@@ -16,6 +16,7 @@ from sqlalchemy import select
 from app.core.config import get_settings
 from app.api.deps import CurrentUser, DbSession, RequiredUser
 from app.core.errors import PermissionDenied
+from app.services import note_version_service
 from app.services import resource_service as svc
 from app.services.permission_service import SCOPE_PUBLISHED, can_view_resource
 
@@ -354,43 +355,109 @@ def update_note(
     if payload.license_code not in USAGE_LICENSES:
         raise HTTPException(status_code=422, detail="使用许可不合法")
 
-    resource.title = payload.title.strip()
-    resource.summary = payload.summary.strip()
-    resource.visibility = payload.visibility
-    resource.license_code = payload.license_code
-    resource.source_note = payload.source_note
-    # 封面字段按「是否显式提交」更新：不提交保持原值，提交空串表示恢复默认封面
-    if "cover_title" in payload.model_fields_set:
-        resource.cover_title = payload.cover_title
-    if "cover_template" in payload.model_fields_set:
-        resource.cover_template = payload.cover_template
-    if "cover_url" in payload.model_fields_set:
-        resource.cover_url = payload.cover_url
-    resource.version += 1
-    resource.status = "draft"
-    resource.content_hash = None
-    resource.published_at = None
-    names = payload.tags if payload.tags is not None else [t.tag.name for t in resource.tags]
-    resource.ft_search_text = f"{resource.title} {resource.summary} {' '.join(names)}"
-    if resource.note is None:
-        db.add(ResourceNote(resource_id=resource.id, body=payload.body))
-    else:
-        resource.note.body = payload.body
+    tags_names = [
+        (t or "").strip()
+        for t in (
+            payload.tags
+            if payload.tags is not None
+            else [rt.tag.name for rt in resource.tags]
+        )
+        if (t or "").strip()
+    ]
+    new_version = resource.version + 1
+    has_published = bool(resource.published_version)
 
-    if payload.tags is not None:
-        db.query(ResourceTag).filter(ResourceTag.resource_id == resource.id).delete()
-    for name in dict.fromkeys(tag.strip() for tag in (payload.tags or []) if tag.strip()):
-        tag = db.query(Tag).filter(Tag.name == name, Tag.tag_group == "tech").first()
-        if tag is None:
-            tag = Tag(id=f"tag_{uuid.uuid4().hex[:8]}", name=name, tag_group="tech", status="active")
-            db.add(tag)
-            db.flush()
-        elif tag.status != "active":
-            raise HTTPException(status_code=422, detail=f"标签「{name}」已停用")
-        db.add(ResourceTag(resource_id=resource.id, tag_id=tag.id))
+    if not has_published:
+        # 还没发布过：主表就是工作稿，保持原有「编辑即回到草稿」的行为
+        resource.title = payload.title.strip()
+        resource.summary = payload.summary.strip()
+        resource.visibility = payload.visibility
+        resource.license_code = payload.license_code
+        resource.source_note = payload.source_note
+        # 封面字段按「是否显式提交」更新：不提交保持原值，提交空串表示恢复默认封面
+        if "cover_title" in payload.model_fields_set:
+            resource.cover_title = payload.cover_title
+        if "cover_template" in payload.model_fields_set:
+            resource.cover_template = payload.cover_template
+        if "cover_url" in payload.model_fields_set:
+            resource.cover_url = payload.cover_url
+        resource.version = new_version
+        resource.status = "draft"
+        resource.content_hash = None
+        resource.published_at = None
+        resource.ft_search_text = (
+            f"{resource.title} {resource.summary} {' '.join(tags_names)}"
+        )
+        if resource.note is None:
+            db.add(ResourceNote(resource_id=resource.id, body=payload.body))
+        else:
+            resource.note.body = payload.body
+
+        if payload.tags is not None:
+            db.query(ResourceTag).filter(ResourceTag.resource_id == resource.id).delete()
+            for name in dict.fromkeys(tags_names):
+                tag = db.query(Tag).filter(Tag.name == name, Tag.tag_group == "tech").first()
+                if tag is None:
+                    tag = Tag(
+                        id=f"tag_{uuid.uuid4().hex[:8]}", name=name, tag_group="tech", status="active"
+                    )
+                    db.add(tag)
+                    db.flush()
+                elif tag.status != "active":
+                    raise HTTPException(status_code=422, detail=f"标签「{name}」已停用")
+                db.add(ResourceTag(resource_id=resource.id, tag_id=tag.id))
+
+        note_version_service.save_working_version(
+            db, resource, new_version,
+            title=resource.title, summary=resource.summary, body=payload.body,
+            cover_title=resource.cover_title, cover_template=resource.cover_template,
+            cover_url=resource.cover_url, visibility=resource.visibility,
+            license_code=resource.license_code, source_note=resource.source_note,
+            tags=tags_names, state="draft",
+        )
+        db.commit()
+        db.refresh(resource)
+        return svc.build_resource_card(db, ctx, resource)
+
+    # 已发布过：保存只写工作稿 —— 标题/正文/封面/标签不动主表，读者仍看到已发布版本。
+    work = note_version_service.current_work_version(db, resource)
+    cover_title = resource.cover_title
+    cover_template = resource.cover_template
+    cover_url = resource.cover_url
+    if work is not None and work.version != resource.published_version:
+        cover_title, cover_template, cover_url = (
+            work.cover_title, work.cover_template, work.cover_url
+        )
+        if payload.tags is None:
+            tags_names = note_version_service._tags(work.tags)
+    if "cover_title" in payload.model_fields_set:
+        cover_title = payload.cover_title
+    if "cover_template" in payload.model_fields_set:
+        cover_template = payload.cover_template
+    if "cover_url" in payload.model_fields_set:
+        cover_url = payload.cover_url
+
+    resource.version = new_version
+    # 排序时间不因私下编辑变化：显式写回原值，阻止 onupdate 刷新主表时间
+    resource.updated_at = resource.updated_at
+    # 收窄受众立即限制在读范围；扩大受众只进修订稿，等审核通过再生效
+    new_rank = note_version_service.VISIBILITY_RANK.get(payload.visibility, 2)
+    cur_rank = note_version_service.VISIBILITY_RANK.get(resource.visibility, 2)
+    narrowed = new_rank <= cur_rank
+    if narrowed:
+        resource.visibility = payload.visibility
+
+    row = note_version_service.save_working_version(
+        db, resource, new_version,
+        title=payload.title.strip(), summary=payload.summary.strip(), body=payload.body,
+        cover_title=cover_title, cover_template=cover_template, cover_url=cover_url,
+        visibility=payload.visibility, license_code=payload.license_code,
+        source_note=payload.source_note, tags=tags_names, state="draft",
+    )
     db.commit()
     db.refresh(resource)
-    return svc.build_resource_card(db, ctx, resource)
+    card = svc.build_resource_card(db, ctx, resource)
+    return note_version_service.overlay_card(card, row)
 
 
 @router.post("/{resource_id}/withdraw")
@@ -406,6 +473,12 @@ def withdraw_note(resource_id: str, ctx: RequiredUser, db: DbSession) -> dict[st
     resource.status = "hidden"
     resource.version += 1
     resource.content_hash = None
+    # 撤回优先于在途审核：清掉发布指向并标记该版已撤回，读者立即不可访问
+    if resource.published_version:
+        row = note_version_service.get_version(db, resource.id, resource.published_version)
+        if row is not None and row.state == "published":
+            row.state = "withdrawn"
+        resource.published_version = None
     db.commit()
     return {"resource_id": resource_id, "status": resource.status}
 
@@ -560,6 +633,14 @@ def create_resource(
             raise HTTPException(status_code=422, detail=f"标签「{tag_name}」已停用")
         db.add(ResourceTag(resource_id=resource.id, tag_id=tag.id))
 
+    if payload.resource_type == "platform_note":
+        db.flush()
+        note_version_service.create_initial_version(
+            db,
+            resource,
+            body=payload.body,
+            tags=[t.strip() for t in payload.tags if t and t.strip()],
+        )
     db.commit()
     db.refresh(resource)
     return svc.build_resource_card(db, ctx, resource)

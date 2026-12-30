@@ -131,6 +131,7 @@ CREATE TABLE IF NOT EXISTS resources (
   source_note        VARCHAR(255)  NULL,
   content_hash       VARCHAR(64)   NULL,
   version            INT           NOT NULL DEFAULT 1,
+  published_version  INT           NULL,
   quality_score      DOUBLE        NOT NULL DEFAULT 0.5,
   teacher_recommended TINYINT(1)   NOT NULL DEFAULT 0,
   featured           TINYINT(1)   NOT NULL DEFAULT 0,
@@ -167,6 +168,31 @@ CREATE TABLE IF NOT EXISTS resource_notes (
   body        TEXT        NOT NULL,
   PRIMARY KEY (resource_id),
   CONSTRAINT fk_resource_notes_resource FOREIGN KEY (resource_id) REFERENCES resources(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 笔记版本（已发布版 / 工作稿分离）：资源主表保留当前可展示内容，工作稿单独存
+CREATE TABLE IF NOT EXISTS resource_note_versions (
+  id             VARCHAR(128) NOT NULL,
+  resource_id    VARCHAR(64)  NOT NULL,
+  version        INT          NOT NULL,
+  title          VARCHAR(255) NOT NULL,
+  summary        TEXT         NULL,
+  body           TEXT         NOT NULL,
+  cover_title    VARCHAR(80)  NULL,
+  cover_template VARCHAR(32)  NULL,
+  cover_url      VARCHAR(500) NULL,
+  visibility     VARCHAR(32)  NOT NULL DEFAULT 'campus',
+  license_code   VARCHAR(32)  NOT NULL DEFAULT 'all_rights_reserved',
+  source_note    VARCHAR(255) NULL,
+  tags           TEXT         NOT NULL,
+  state          VARCHAR(24)  NOT NULL DEFAULT 'draft',
+  created_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  submitted_at   DATETIME     NULL,
+  published_at   DATETIME     NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_note_version (resource_id, version),
+  CONSTRAINT fk_note_versions_resource FOREIGN KEY (resource_id) REFERENCES resources(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS resource_external_links (

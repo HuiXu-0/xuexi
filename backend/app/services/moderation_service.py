@@ -34,6 +34,7 @@ from app.models.moderation import (
     ModerationRule,
 )
 from app.models.resources import Resource
+from app.services import note_version_service
 from app.services.audit_service import record_audit
 from app.services.notification_service import notify
 from app.services.moderation_rules import (
@@ -243,15 +244,30 @@ def analyze_case(
         raise
     if decision_name == "ALLOW":
         case.status = "approved"
-        if resource is not None and resource.status == "draft":
-            resource.status = "published"
-            resource.published_at = resource.published_at or datetime.now()
+        if resource is not None:
+            # 笔记双版本：通过的是「案件绑定的那一版」，把它写入主表成为新的已发布版；
+            # 旧数据（没有版本记录）仍按草稿转发布处理。
+            published_version = note_version_service.try_publish_submitted(db, resource, case)
+            if not published_version and resource.status == "draft":
+                resource.status = "published"
+                resource.published_at = resource.published_at or datetime.now()
     elif decision_name == "REJECT":
         # 被拒的案件必须离开 analyzing ——
         # 否则它会一直挂在教师的待处理队列里，永远不会被流转出去。
         case.status = "rejected"
-        if resource is not None and resource.status == "draft":
-            resource.status = "removed"
+        if resource is not None:
+            version = (
+                note_version_service.get_version(db, resource.id, case.content_version)
+                if resource.resource_type == "platform_note"
+                else None
+            )
+            if version is not None and version.state == "submitted":
+                version.state = "rejected"
+                # 已发布过第 1 版的：拒绝只影响这次修订，已发布版继续展示
+                if not resource.published_version and resource.status == "draft":
+                    resource.status = "removed"
+            elif resource.status == "draft":
+                resource.status = "removed"
     elif decision_name == "REVIEW":
         case.status = "pending_human_review"
         if resource is not None and resource.status == "draft" and resource.content_hash:
@@ -387,14 +403,36 @@ def apply_review_action(
     elif action == "restore":
         case.status = "approved"
 
+    version = None
+    if resource is not None and resource.resource_type == "platform_note" and case.content_version:
+        version = note_version_service.get_version(db, resource.id, case.content_version)
+
     if resource is not None and target_status:
-        resource.status = target_status
-        # 发布时间：审核通过时补上。
-        #
-        # 早前这里只改 status，不写 published_at —— 审核通过的内容
-        # 在卡片上就没有发布时间（而「已发布」的内容是按这个字段算的）。
-        if target_status == "published" and not resource.published_at:
-            resource.published_at = datetime.now()
+        if version is not None and version.state == "submitted":
+            if action == "approve":
+                # 通过的是案件绑定的那一版：写入主表成为已发布版，旧版标 superseded
+                note_version_service.apply_published(db, resource, version)
+                target_status = "published"
+            elif action == "return":
+                version.state = "returned"
+                if not resource.published_version:
+                    resource.status = target_status
+            elif action == "reject":
+                version.state = "rejected"
+                if not resource.published_version:
+                    resource.status = target_status
+            else:
+                resource.status = target_status
+                if target_status == "published" and not resource.published_at:
+                    resource.published_at = datetime.now()
+        else:
+            resource.status = target_status
+            # 发布时间：审核通过时补上。
+            #
+            # 早前这里只改 status，不写 published_at —— 审核通过的内容
+            # 在卡片上就没有发布时间（而「已发布」的内容是按这个字段算的）。
+            if target_status == "published" and not resource.published_at:
+                resource.published_at = datetime.now()
 
     case.updated_at = datetime.now()
 
@@ -418,7 +456,14 @@ def apply_review_action(
                 db,
                 user_id=resource.author_id,
                 kind="moderation_result",
-                title=f"{notice_titles[action]}：{resource.title}",
+                title=(
+                    f"{notice_titles[action]}：{resource.title}"
+                    + (
+                        f"（第 {case.content_version} 版）"
+                        if resource.resource_type == "platform_note" and case.content_version
+                        else ""
+                    )
+                ),
                 body=(reason or "").strip() or f"案件 {case.id} 已处理。",
                 link=link,
                 ref_type="resource",

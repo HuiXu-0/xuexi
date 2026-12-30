@@ -83,7 +83,11 @@ class Resource(Base):
 
     # content_hash：审核案件绑定内容版本，防止审核旧版本后误放新版本（设计书 §7.3）
     content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # 工作版本号：作者每次保存修订都会递增（草稿/送审/退回版本的版本号）
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    # 已发布版本号（platform_note 双版本）：NULL 表示尚无已发布版本；
+    # 资源主表内容始终是「最近一次通过审核的公开内容」，修订稿存在 resource_note_versions
+    published_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     # 全文检索用列：标题 + 摘要 + 标签拼成的检索文本。
     # MySQL 8.0.16+ 的 InnoDB FULLTEXT 索引要求显式建索引（schema.sql 里的
@@ -129,6 +133,48 @@ class ResourceNote(Base):
     body: Mapped[str] = mapped_column(Text, nullable=False, default="")
 
     resource: Mapped["Resource"] = relationship(back_populates="note")
+
+
+class ResourceNoteVersion(Base):
+    """笔记版本记录（已发布版 / 工作稿分离，批次 3）。
+
+    - 资源主表 + resource_notes 保留**当前可展示内容**（读者看到的版本）；
+    - 本表保存每一版标题、摘要、正文、封面、可见范围、许可、来源与标签；
+    - state：draft 工作稿 / submitted 已送审（冻结快照）/ returned 已退回 /
+      rejected 已拒绝 / published 当前已发布 / superseded 已被新版取代 / withdrawn 已撤回；
+    - (resource_id, version) 唯一。工作版本号与 resources.version 对应。
+    """
+
+    __tablename__ = "resource_note_versions"
+
+    id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    resource_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("resources.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    cover_title: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    cover_template: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    cover_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    visibility: Mapped[str] = mapped_column(String(32), nullable=False, default="campus")
+    license_code: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="all_rights_reserved"
+    )
+    source_note: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    tags: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    state: Mapped[str] = mapped_column(String(24), nullable=False, default="draft")
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=datetime.now, onupdate=datetime.now
+    )
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("resource_id", "version", name="uq_note_version"),
+    )
 
 
 class ResourceExternal(Base):

@@ -70,6 +70,11 @@ async def lifespan(app: FastAPI):
             from app.services.prompt_service import ensure_default_prompts
 
             ensure_default_prompts(db)
+            from app.services.note_version_service import backfill_published_pointers
+
+            backfilled = backfill_published_pointers(db)
+            if backfilled:
+                logger.info("已为 %s 篇已发布笔记建立版本指向", backfilled)
         finally:
             db.close()
     except Exception as exc:  # noqa: BLE001

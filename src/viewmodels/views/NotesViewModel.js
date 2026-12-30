@@ -141,7 +141,12 @@ export function useNotesViewModel() {
           base_version: note.version,
         },
       })
-      const message = draftOnly ? '草稿已保存，尚未送审。' : await submitRevision(updated)
+      // 双版本：已发布过的笔记保存只写修订稿，读者仍看到已发布版本
+      const message = draftOnly
+        ? (updated?.has_unpublished_changes && updated?.published_version
+            ? `已发布第 ${updated.published_version} 版，修订稿已保存，尚未送审。`
+            : '草稿已保存，尚未送审。')
+        : await submitRevision(updated)
       if (authStore.userId) clearNoteDraft(authStore.userId, note.resourceId)
       cancelEdit(true)
       await refreshNotes()

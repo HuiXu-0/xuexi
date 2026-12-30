@@ -26,6 +26,7 @@ from app.models.moderation import Appeal, ModerationCase, ModerationReview
 from app.models.resources import Resource
 from app.services import agent_llm
 from app.services import moderation_service as svc
+from app.services import note_version_service
 from app.services.audit_service import record_audit
 
 router = APIRouter(prefix="/api/moderation", tags=["moderation"])
@@ -273,20 +274,36 @@ def check(payload: CheckRequest, ctx: RequiredUser, db: DbSession) -> AgentEnvel
             "decision": {"approved": "ALLOW", "rejected": "REJECT"}.get(previous.status, "REVIEW"),
             "reused": True,
         })
-    if resource.status != "draft" and not (ctx.is_admin and resource.status == "published"):
+    # 双版本：已发布笔记的修订稿保存在版本表里，不要求主表回到 draft
+    work = note_version_service.current_work_version(db, resource)
+    is_revision = (
+        resource.resource_type == "platform_note"
+        and work is not None
+        and work.version == resource.version
+        and work.state in ("draft", "returned")
+    )
+    if resource.status != "draft" and not (ctx.is_admin and resource.status == "published") and not is_revision:
         raise HTTPException(status_code=409, detail="仅可提交当前草稿。")
-    snapshot = svc.resource_snapshot(resource)
-    if resource.resource_type == "platform_note":
-        # 认证查询可能已经建立一致性快照；正文也要做当前读，不能混用新版本号与旧正文。
-        from app.models.resources import ResourceNote
-        note = db.get(ResourceNote, resource.id, with_for_update=True, populate_existing=True)
-        if note is not None:
-            snapshot["body"] = note.body
+    if resource.resource_type == "platform_note" and is_revision:
+        # 送审冻结修订稿快照；主表与已发布版本在审核通过前保持不变
+        snapshot = note_version_service.version_snapshot(work)
+    else:
+        snapshot = svc.resource_snapshot(resource)
+        if resource.resource_type == "platform_note":
+            # 认证查询可能已经建立一致性快照；正文也要做当前读，不能混用新版本号与旧正文。
+            from app.models.resources import ResourceNote
+            note = db.get(ResourceNote, resource.id, with_for_update=True, populate_existing=True)
+            if note is not None:
+                snapshot["body"] = note.body
     resource.content_hash = svc.content_hash(json.dumps(snapshot, ensure_ascii=False, sort_keys=True))
     case = svc.create_case(
         db, content_type=resource.resource_type, content_id=resource.id,
         content_version=resource.version, snapshot=snapshot, submitter_id=ctx.user_id,
     )
+    if resource.resource_type == "platform_note" and is_revision:
+        work.state = "submitted"
+        work.submitted_at = datetime.now()
+        db.commit()
 
     # 语义分析器接入真实模型（设计书 §5.6）。
     # 模型不可用时 analyze_case 内部会捕获并走安全降级 —— **不默认放行**。
