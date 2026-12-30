@@ -263,8 +263,10 @@ def apply_published(
     resource.visibility = version_row.visibility
     resource.license_code = version_row.license_code
     resource.source_note = version_row.source_note
+    # 检索文本包含正文前 2000 字：按独有词搜正文也能命中（受控长度避免列过长）
     resource.ft_search_text = (
-        f"{version_row.title} {version_row.summary or ''} {' '.join(tags)}"
+        f"{version_row.title} {version_row.summary or ''} {' '.join(tags)} "
+        f"{(version_row.body or '')[:2000]}"
     )
     if resource.note is None:
         db.add(ResourceNote(resource_id=resource.id, body=version_row.body))
@@ -329,6 +331,10 @@ def backfill_published_pointers(db: Session) -> int:
                 )
             )
         r.published_version = r.version
+        body_text = r.note.body if r.note is not None else ""
+        base_text = r.ft_search_text or f"{r.title} {r.summary or ''}"
+        if body_text and body_text[:200] not in base_text:
+            r.ft_search_text = f"{base_text} {body_text[:2000]}"
         count += 1
     if count:
         db.commit()

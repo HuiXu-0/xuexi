@@ -243,6 +243,9 @@ def list_resources(
     resource_type: str | None = None,
     status: str | None = None,
     tag: str | None = None,
+    q: str | None = Query(default=None, max_length=100, description="关键词（标题/标签/摘要/正文）"),
+    category: str | None = Query(default=None, max_length=64, description="分类码"),
+    sort: str = Query("updated", pattern="^(updated|relevance|published)$"),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     scope: str = Query(
@@ -266,6 +269,9 @@ def list_resources(
             limit=limit,
             offset=offset,
             scope=scope,
+            q=q,
+            category=category,
+            sort=sort,
         )
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc

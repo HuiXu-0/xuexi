@@ -6,7 +6,7 @@
  * 依赖方向：View → ViewModel → Model（Model 不感知 ViewModel / View）。
  */
 import { nextTick, onMounted, ref, computed, watch } from "vue"
-import { useRoute } from "vue-router"
+import { useRoute, useRouter } from "vue-router"
 import { useSavedResources } from '../../composables/useSavedResources.js'
 import { noteFilters } from '../../models/data/pages.js'
 import { showToast } from '../../composables/useToast.js'
@@ -21,9 +21,14 @@ import { resourceRevision, submitRevision } from '../../models/services/resource
 import { clearNoteDraft, readNoteDraft, writeNoteDraft } from '../../models/services/formDrafts.js'
 
 export function useNotesViewModel() {
-  const category = ref('all')
-  const query = ref('')
   const route = useRoute()
+  const router = useRouter()
+  const initialCategory =
+    typeof route.query.category === 'string' && noteFilters.some((f) => f.value === route.query.category)
+      ? route.query.category
+      : 'all'
+  const category = ref(initialCategory)
+  const query = ref(typeof route.query.q === 'string' ? route.query.q : '')
   const { saved: savedNotes, ids: savedResourceIds, busy: savedBusy, ready: savedReady,
     error: savedError, refresh: loadSaved, toggle } = useSavedResources()
   const { items: myNotes, error: myNotesError, loading: mineLoading, total: mineTotal,
@@ -39,12 +44,97 @@ export function useNotesViewModel() {
     pending: '审核中', review: '审核中', removed: '已拒绝', archived: '已归档',
   }
 
-  const {
-    items: backendItems,
-    error: listError,
-    loading: listLoading,
-    load: loadList, hasMore, loadMore,
-  } = useApiList('/api/resources?resource_type=platform_note&scope=published', { limit: 24 })
+  /*
+   * 公开笔记列表：服务端筛选（q / category / sort / limit / offset），
+   * 不再只取前 24 条在浏览器里过滤 —— 目标排在第 25 条或独有词只在正文后半段也能找到。
+   * 查询条件同步到路由（?q=&category=），刷新/后退/分享都能恢复。
+   */
+  const listLimit = 24
+  const listItems = ref([])
+  const listTotal = ref(0)
+  const listOffset = ref(0)
+  const listLoading = ref(false)
+  const listError = ref('')
+  let listRevision = 0
+  const hasMore = computed(() => listOffset.value < listTotal.value)
+
+  function listParams(append) {
+    const params = new URLSearchParams()
+    params.set('resource_type', 'platform_note')
+    params.set('scope', 'published')
+    const term = query.value.trim()
+    if (term) params.set('q', term)
+    if (category.value !== 'all') params.set('category', category.value)
+    params.set('sort', term ? 'relevance' : 'updated')
+    params.set('limit', String(listLimit))
+    if (append) params.set('offset', String(listOffset.value))
+    return params
+  }
+
+  async function fetchList(append = false) {
+    const request = ++listRevision
+    listLoading.value = true
+    listError.value = ''
+    try {
+      const data = await apiFetch('/api/resources?' + listParams(append).toString())
+      if (request !== listRevision) return
+      const items = Array.isArray(data?.items) ? data.items : []
+      if (append) {
+        const seen = new Set(listItems.value.map((i) => i.resource_id))
+        listItems.value = [...listItems.value, ...items.filter((i) => !seen.has(i.resource_id))]
+      } else {
+        listItems.value = items
+      }
+      listOffset.value = (append ? listOffset.value : 0) + items.length
+      listTotal.value = Number.isFinite(data?.total) ? data.total : listOffset.value
+    } catch (err) {
+      if (request !== listRevision) return
+      listError.value = err?.message || '笔记加载失败'
+      if (!append) {
+        listItems.value = []
+        listOffset.value = 0
+        listTotal.value = 0
+      }
+    } finally {
+      if (request === listRevision) listLoading.value = false
+    }
+  }
+  const loadList = () => fetchList(false)
+  const loadMore = () => (listLoading.value || !hasMore.value ? Promise.resolve() : fetchList(true))
+
+  function syncListQuery() {
+    const next = { ...route.query }
+    const term = query.value.trim()
+    if (category.value !== 'all') next.category = category.value
+    else delete next.category
+    if (term) next.q = term
+    else delete next.q
+    if ((route.query.q || '') === (next.q || '') && (route.query.category || '') === (next.category || '')) return
+    router.replace({ path: route.path, query: next, hash: route.hash })
+  }
+
+  let searchTimer = null
+  watch([category, query], ([c, q], old) => {
+    syncListQuery()
+    const queryChanged = old && old[1] !== q
+    if (searchTimer) clearTimeout(searchTimer)
+    if (queryChanged) {
+      searchTimer = setTimeout(() => { loadList() }, 250)
+    } else {
+      loadList()
+    }
+  })
+  // 浏览器后退/前进或从别处带参进入：把路由查询还原成当前筛选
+  watch(
+    () => [route.query.q, route.query.category],
+    ([rq, rc]) => {
+      const nq = typeof rq === 'string' ? rq : ''
+      const nc = typeof rc === 'string' && noteFilters.some((f) => f.value === rc) ? rc : 'all'
+      if (nq === query.value.trim() && nc === category.value) return
+      query.value = nq
+      category.value = nc
+    },
+  )
 
   function refreshNotes() {
     return Promise.all([authStore.loggedIn && loadMine(), loadList(), loadSaved()])
@@ -62,16 +152,9 @@ export function useNotesViewModel() {
   })
   watch(() => route.hash, jumpToSection, { flush: 'post' })
   watch(resourceRevision, refreshNotes)
-  const allNotes = computed(() => backendItems.value.map(card => mapResourceCard(card, 'note')))
-
-  const visible = computed(() => {
-    const q = query.value.trim().toLowerCase()
-    return allNotes.value.filter((n) => {
-      const matchCat = category.value === 'all' || n.category === category.value
-      const matchQuery = !q || `${n.title} ${n.desc} ${n.tags.join(' ')} ${n.keywords}`.toLowerCase().includes(q)
-      return matchCat && matchQuery
-    })
-  })
+  const allNotes = computed(() => listItems.value.map((card) => mapResourceCard(card, 'note')))
+  // 服务端已完成可见范围、关键词与分类过滤；这里只做展示映射
+  const visible = computed(() => allNotes.value)
 
   function editNote(note, event) {
     editOrigin = event.currentTarget

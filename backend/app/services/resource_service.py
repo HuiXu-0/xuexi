@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import PermissionDenied, ResourceNotFound
@@ -140,6 +140,9 @@ def list_resources(
     limit: int = 50,
     offset: int = 0,
     scope: str = SCOPE_PUBLISHED,
+    q: str | None = None,
+    category: str | None = None,
+    sort: str = "updated",
 ) -> tuple[list[dict[str, Any]], int]:
     """列出资源。权限过滤在查询阶段完成。
 
@@ -188,13 +191,50 @@ def list_resources(
         query = query.where(Resource.resource_type == resource_type)
     if tag:
         query = query.join(ResourceTag).join(Tag).where(Tag.name == tag)
+    if category and category != "all":
+        query = query.where(Resource.category_id == category)
+
+    # 关键词：站内笔记查标题/标签/摘要/正文；外链只查已有描述与来源。
+    term = (q or "").strip()[:100]
+    if term:
+        from app.models.resources import ResourceNote
+
+        like = f"%{term}%"
+        body_match = Resource.id.in_(
+            select(ResourceNote.resource_id).where(ResourceNote.body.like(like))
+        )
+        query = query.where(
+            or_(
+                Resource.title.like(like),
+                Resource.summary.like(like),
+                Resource.ft_search_text.like(like),
+                Resource.source_note.like(like),
+                body_match,
+            )
+        )
 
     total = db.execute(
         select(func.count()).select_from(query.subquery())
     ).scalar_one()
 
+    if sort == "published":
+        order = (
+            Resource.published_at.is_(None),
+            Resource.published_at.desc(),
+            Resource.updated_at.desc(),
+            Resource.id.desc(),
+        )
+    elif sort == "relevance" and term:
+        like = f"%{term}%"
+        order = (
+            case((Resource.title.like(like), 0), else_=1),
+            Resource.updated_at.desc(),
+            Resource.id.desc(),
+        )
+    else:
+        order = (Resource.updated_at.desc(), Resource.id.desc())
     rows = (
-        db.execute(query.order_by(Resource.updated_at.desc(), Resource.id.desc()).limit(limit).offset(offset))
+        db.execute(query.order_by(*order).limit(limit).offset(offset))
         .scalars()
         .all()
     )

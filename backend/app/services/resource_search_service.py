@@ -131,9 +131,18 @@ def _fulltext_search(db: Session, query: str, limit: int) -> list[tuple[str, flo
         return []
 
     # 降级：LIKE 扫描
+    from app.models.resources import ResourceNote
+
     like_clauses = [Resource.title.like(f"%{t}%") for t in tokens[:4]]
     like_clauses += [Resource.summary.like(f"%{t}%") for t in tokens[:4]]
     like_clauses += [Resource.ft_search_text.like(f"%{t}%") for t in tokens[:4]]
+    # 站内笔记正文也要能被关键词命中（降级路径不依赖全文索引）
+    like_clauses += [
+        Resource.id.in_(
+            select(ResourceNote.resource_id).where(ResourceNote.body.like(f"%{t}%"))
+        )
+        for t in tokens[:4]
+    ]
     rows = db.execute(
         select(Resource.id, Resource.updated_at)
         .where(or_(*like_clauses))
