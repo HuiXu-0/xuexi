@@ -13,7 +13,7 @@ import path from 'node:path'
 const root = path.resolve(process.cwd())
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8')
 
-const doc = read('校园学习资源共享平台_三大Agent可执行设计与领域本体_V1.0.md')
+const doc = read('设计文档/校园学习资源共享平台_三大Agent可执行设计与领域本体_V1.0.md')
 const dict = read('src/models/data/dict.js')
 
 let bad = 0
@@ -82,7 +82,7 @@ if (docDecisions) {
 /* evidence_type：设计书 vs 技术架构文档 */
 console.log(`\n--- 证据类型 evidence_type ---`)
 const docEvidence = docVocab('证据类型 `evidence_type`')
-const arch = read('三大Agent技术架构与详细设计.md')
+const arch = read('设计文档/三大Agent技术架构与详细设计.md')
 /* 技术架构文档里证据类型写在表格中（无反引号），用单词边界匹配 */
 const archEvidence = [
   ...new Set(

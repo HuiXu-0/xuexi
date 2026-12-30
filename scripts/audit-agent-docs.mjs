@@ -13,9 +13,9 @@ import path from 'node:path'
 const root = path.resolve(process.cwd())
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8')
 
-const docOntology = read('校园学习资源共享平台_三大Agent可执行设计与领域本体_V1.0.md')
-const docArch = read('三大Agent技术架构与详细设计.md')
-const docReview = read('B8E5A7AgentA1E6B680E6A9B8E6B4BDE6B69EE8BEAE%A1.md')
+const docOntology = read('设计文档/校园学习资源共享平台_三大Agent可执行设计与领域本体_V1.0.md')
+const docArch = read('设计文档/三大Agent技术架构与详细设计.md')
+const docReview = read('设计文档/三大Agent框架选择与整体架构设计建议.md')
 const dict = read('src/models/data/dict.js')
 const contract = read('src/models/services/agentContract.js')
 const runtime = read('src/models/services/agentRuntime.js')
@@ -181,7 +181,7 @@ note('⚠', '文档规模与项目当前阶段差距巨大', [
 ])
 
 console.log('\n=== 7. 产品设计书 §8 与三份文档的覆盖关系 ===\n')
-const d8 = read('校园学习资源共享与知识协作平台产品设计书.md')
+const d8 = read('设计文档/校园学习资源共享与知识协作平台产品设计书.md')
 const s82 = d8.slice(d8.indexOf('### 8.2.5'), d8.indexOf('## 8.3'))
 const s83 = d8.slice(d8.indexOf('### 8.3.6'), d8.indexOf('### 8.3.7'))
 const s84 = d8.slice(d8.indexOf('### 8.4.4'), d8.indexOf('### 8.4.6'))
